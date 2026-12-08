@@ -1,1 +1,1 @@
-# Zomb
+# Zombie hunt

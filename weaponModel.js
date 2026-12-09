@@ -681,6 +681,96 @@ function getWeaponTextures(renderer) {
   const thunderRough = mkTex(tRoughData, dSize, dSize, false, 2.2);
   const thunderNorm = mkTex(tNormData, dSize, dSize, false, 2.2);
 
+  // Procedural 128x128 Tactical Matte-Black Ballistic Glove PBR Set (micro-hex Kevlar weave + rubberized relief)
+  const gPSize = 128;
+  const gColData = new Uint8Array(gPSize * gPSize * 4);
+  const gRoughData = new Uint8Array(gPSize * gPSize * 4);
+  const gNormData = new Uint8Array(gPSize * gPSize * 4);
+  const gHeight = new Float32Array(gPSize * gPSize);
+  for (let y = 0; y < gPSize; y++) {
+    for (let x = 0; x < gPSize; x++) {
+      const u = (x / gPSize) * 16.0;
+      const v = (y / gPSize) * 16.0;
+      const row = Math.floor(v);
+      const fu = (u + (row % 2) * 0.5) % 1.0 - 0.5;
+      const fv = (v % 1.0) - 0.5;
+      const hexDist = Math.sqrt(fu * fu + fv * fv);
+      const bump = Math.max(0, 1.0 - hexDist * 2.1);
+      const micro = (hash2(x, y) - 0.5) * 0.08;
+      gHeight[y * gPSize + x] = bump * 0.75 + micro;
+
+      const idx = (y * gPSize + x) * 4;
+      const shade = Math.round(20 + bump * 18 + micro * 24);
+      gColData[idx] = shade;
+      gColData[idx + 1] = shade + 1;
+      gColData[idx + 2] = shade + 4;
+      gColData[idx + 3] = 255;
+
+      const rg = Math.round((0.68 - bump * 0.24) * 255);
+      gRoughData[idx] = gRoughData[idx + 1] = gRoughData[idx + 2] = rg;
+      gRoughData[idx + 3] = 255;
+    }
+  }
+  for (let y = 0; y < gPSize; y++) {
+    const ym = (y - 1 + gPSize) % gPSize;
+    const yp = (y + 1) % gPSize;
+    for (let x = 0; x < gPSize; x++) {
+      const xm = (x - 1 + gPSize) % gPSize;
+      const xp = (x + 1) % gPSize;
+      const dX = (gHeight[y * gPSize + xp] - gHeight[y * gPSize + xm]) * 2.6;
+      const dY = (gHeight[yp * gPSize + x] - gHeight[ym * gPSize + x]) * 2.6;
+      const inv = 1.0 / Math.sqrt(dX * dX + dY * dY + 1.0);
+      const idx = (y * gPSize + x) * 4;
+      gNormData[idx] = Math.round((-dX * inv * 0.5 + 0.5) * 255);
+      gNormData[idx + 1] = Math.round((-dY * inv * 0.5 + 0.5) * 255);
+      gNormData[idx + 2] = Math.round((inv * 0.5 + 0.5) * 255);
+      gNormData[idx + 3] = 255;
+    }
+  }
+  const gloveCol = mkTex(gColData, gPSize, gPSize, true, 3.0);
+  const gloveRough = mkTex(gRoughData, gPSize, gPSize, false, 3.0);
+  const gloveNorm = mkTex(gNormData, gPSize, gPSize, false, 3.0);
+
+  // Procedural 128x128 Olive-Charcoal Ripstop Combat Jacket Sleeve Set
+  const sColData = new Uint8Array(gPSize * gPSize * 4);
+  const sNormData = new Uint8Array(gPSize * gPSize * 4);
+  const sHeight = new Float32Array(gPSize * gPSize);
+  for (let y = 0; y < gPSize; y++) {
+    const ny = y / gPSize;
+    for (let x = 0; x < gPSize; x++) {
+      const nx = x / gPSize;
+      const camo = Math.sin(nx * 12.5 + Math.cos(ny * 10.0) * 1.4) * Math.cos(ny * 9.0 + nx * 6.0);
+      const fold = Math.sin(ny * Math.PI * 10.0 + Math.sin(nx * 6.28) * 0.8) * 0.5 + 0.5;
+      const rip = ((x % 8 === 0 || y % 8 === 0) ? 0.14 : 0.0) + (hash2(x, y) - 0.5) * 0.06;
+      sHeight[y * gPSize + x] = fold * 0.45 + rip;
+
+      const idx = (y * gPSize + x) * 4;
+      const patch = camo > 0.18 ? 1.15 : (camo < -0.22 ? 0.72 : 0.94);
+      sColData[idx] = Math.min(255, Math.round((42 + fold * 10) * patch));
+      sColData[idx + 1] = Math.min(255, Math.round((49 + fold * 11) * patch));
+      sColData[idx + 2] = Math.min(255, Math.round((39 + fold * 9) * patch));
+      sColData[idx + 3] = 255;
+    }
+  }
+  for (let y = 0; y < gPSize; y++) {
+    const ym = (y - 1 + gPSize) % gPSize;
+    const yp = (y + 1) % gPSize;
+    for (let x = 0; x < gPSize; x++) {
+      const xm = (x - 1 + gPSize) % gPSize;
+      const xp = (x + 1) % gPSize;
+      const dX = (sHeight[y * gPSize + xp] - sHeight[y * gPSize + xm]) * 2.2;
+      const dY = (sHeight[yp * gPSize + x] - sHeight[ym * gPSize + x]) * 2.2;
+      const inv = 1.0 / Math.sqrt(dX * dX + dY * dY + 1.0);
+      const idx = (y * gPSize + x) * 4;
+      sNormData[idx] = Math.round((-dX * inv * 0.5 + 0.5) * 255);
+      sNormData[idx + 1] = Math.round((-dY * inv * 0.5 + 0.5) * 255);
+      sNormData[idx + 2] = Math.round((inv * 0.5 + 0.5) * 255);
+      sNormData[idx + 3] = 255;
+    }
+  }
+  const sleeveCol = mkTex(sColData, gPSize, gPSize, true, 2.0);
+  const sleeveNorm = mkTex(sNormData, gPSize, gPSize, false, 2.0);
+
   cachedTex = {
     brushedMap,
     brushedNormal,
@@ -699,7 +789,12 @@ function getWeaponTextures(renderer) {
     thunderCol,
     thunderEmissive,
     thunderRough,
-    thunderNorm
+    thunderNorm,
+    gloveCol,
+    gloveRough,
+    gloveNorm,
+    sleeveCol,
+    sleeveNorm
   };
   return cachedTex;
 }
@@ -1620,6 +1715,387 @@ function addErgonomicGrip(polyBucket, darkBucket, steelBucket, x = 0, topY = -0.
   trigGeo.dispose();
 }
 
+// Sculpted High-Detail Tactical Gloved FPS Hands & Combat Sleeves (Zero Low-Poly Boxes!)
+function createFirstPersonHands(gunGroup, tex, cfg = {}) {
+  const {
+    supportPos = [-0.028, -0.016, -0.29],
+    supportRot = [0, 0, 0],
+    gripPos = [0, -0.052, 0.095],
+    magGrabPos = [-0.016, -0.115, -0.092],
+    boltPos = [-0.036, 0.022, -0.03],
+    reloadMode = 'mag',
+    magAxis = [0, -1, 0.16]
+  } = cfg;
+
+  const gloveMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    map: tex.gloveCol,
+    normalMap: tex.gloveNorm,
+    normalScale: new THREE.Vector2(0.95, 0.95),
+    roughnessMap: tex.gloveRough,
+    roughness: 0.92,
+    metalness: 0.14
+  });
+
+  const knuckleArmorMat = new THREE.MeshStandardMaterial({
+    color: 0x161a22,
+    normalMap: tex.knurlNormal,
+    normalScale: new THREE.Vector2(0.6, 0.6),
+    roughness: 0.34,
+    metalness: 0.42
+  });
+
+  const strapMat = new THREE.MeshStandardMaterial({
+    color: 0x0b0d12,
+    roughness: 0.72,
+    metalness: 0.12
+  });
+
+  const sleeveMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    map: tex.sleeveCol,
+    normalMap: tex.sleeveNorm,
+    normalScale: new THREE.Vector2(0.85, 0.85),
+    roughness: 0.88,
+    metalness: 0.04
+  });
+
+  // --- LEFT SUPPORT HAND (Armored Tactical Black Glove cupping Forend) ---
+  const leftHandPivot = new THREE.Group();
+  leftHandPivot.position.set(supportPos[0], supportPos[1], supportPos[2]);
+  leftHandPivot.rotation.set(supportRot[0], supportRot[1], supportRot[2]);
+
+  const lGloveParts = [];
+  const lArmorParts = [];
+  const lStrapParts = [];
+
+  // Contoured anatomical palm & back-of-hand wrapping left side of handguard
+  const lPalmGeo = loftedHull([
+    { z: 0.072, y: -0.005, rx: 0.016, ry: 0.022, pow: 2.0 },
+    { z: 0.036, y: -0.003, rx: 0.017, ry: 0.026, pow: 2.1 },
+    { z: 0.002, y: -0.002, rx: 0.016, ry: 0.027, pow: 2.2 },
+    { z: -0.024, y: -0.004, rx: 0.013, ry: 0.023, pow: 2.2 }
+  ], 22);
+  pushPart(lGloveParts, lPalmGeo, -0.010, 0, 0, 0, 0, -0.22);
+  lPalmGeo.dispose();
+
+  // Molded carbon-fiber dorsal knuckle armor shell across outer left hand
+  const lKnucklePlate = loftedHull([
+    { z: 0.012, y: 0.006, rx: 0.007, ry: 0.022, pow: 2.4 },
+    { z: -0.010, y: 0.004, rx: 0.0085, ry: 0.025, pow: 2.4 },
+    { z: -0.026, y: -0.001, rx: 0.007, ry: 0.021, pow: 2.2 }
+  ], 18);
+  pushPart(lArmorParts, lKnucklePlate, -0.022, 0.003, 0, 0, 0, -0.24);
+  lKnucklePlate.dispose();
+
+  // Heavy padded wrist cuff + tactical Velcro wrist strap
+  const lCuffGeo = loftedHull([
+    { z: 0.062, y: -0.006, rx: 0.019, ry: 0.024, pow: 2.1 },
+    { z: 0.090, y: -0.008, rx: 0.022, ry: 0.027, pow: 2.1 },
+    { z: 0.114, y: -0.010, rx: 0.024, ry: 0.029, pow: 2.0 }
+  ], 22);
+  pushPart(lGloveParts, lCuffGeo, -0.012, 0, 0, 0, 0, -0.18);
+  lCuffGeo.dispose();
+
+  const lStrapGeo = new THREE.TorusGeometry(0.023, 0.0045, 10, 22);
+  pushPart(lStrapParts, lStrapGeo, -0.012, -0.008, 0.085, 0, 0, 0, 0.85, 1.15, 1.0);
+  lStrapGeo.dispose();
+
+  const lBuckle = chamferedBox(0.008, 0.018, 0.016, 0.002, 2);
+  pushPart(lArmorParts, lBuckle, -0.032, -0.004, 0.085);
+  lBuckle.dispose();
+
+  // Articulated 3D Thumb riding along upper-left rail edge (iconic FPS hand silhouette!)
+  const lThumbGeo = taperedCurveTube([
+    new THREE.Vector3(-0.008, 0.004, 0.036),
+    new THREE.Vector3(-0.008, 0.022, 0.006),
+    new THREE.Vector3(-0.003, 0.029, -0.028),
+    new THREE.Vector3(0.003, 0.024, -0.056)
+  ], 18, 12, (t) => 0.0102 * (1.0 - t * 0.24));
+  pushPart(lGloveParts, lThumbGeo);
+  lThumbGeo.dispose();
+
+  const lThumbPad = chamferedBox(0.011, 0.011, 0.020, 0.0035, 3);
+  pushPart(lArmorParts, lThumbPad, -0.008, 0.026, -0.006, 0.25);
+  lThumbPad.dispose();
+
+  // 4 Sculpted Articulated Gloved Fingers wrapping underneath handguard/forend
+  for (let f = 0; f < 4; f++) {
+    const zF = -0.024 + f * 0.0175;
+    const scaleF = 1.0 - Math.abs(f - 1.2) * 0.07;
+    const fingerGeo = taperedCurveTube([
+      new THREE.Vector3(-0.016, -0.006, zF),
+      new THREE.Vector3(-0.015, -0.024, zF - 0.002),
+      new THREE.Vector3(0.006, -0.033 * scaleF, zF - 0.003),
+      new THREE.Vector3(0.028, -0.024 * scaleF, zF - 0.002)
+    ], 16, 10, (t) => (0.0086 - t * 0.0018) * scaleF);
+    pushPart(lGloveParts, fingerGeo);
+    fingerGeo.dispose();
+
+    // Knuckle guard bumper on dorsal bend of each finger
+    const kPad = chamferedBox(0.007, 0.011, 0.011, 0.0025, 2);
+    pushPart(lArmorParts, kPad, -0.018, -0.014, zF - 0.001, 0, 0, -0.2);
+    kPad.dispose();
+  }
+
+  const mLGlove = mergeBucket(lGloveParts, gloveMat);
+  const mLArmor = mergeBucket(lArmorParts, knuckleArmorMat);
+  const mLStrap = mergeBucket(lStrapParts, strapMat);
+  if (mLGlove) leftHandPivot.add(mLGlove);
+  if (mLArmor) leftHandPivot.add(mLArmor);
+  if (mLStrap) leftHandPivot.add(mLStrap);
+  gunGroup.add(leftHandPivot);
+
+  // Dynamic Articulated Left Combat Sleeve Forearm (tracks wrist-to-elbow seamlessly during reload!)
+  const leftForearmGroup = new THREE.Group();
+  const lSleeveGeo = loftedHull([
+    { z: -0.01, y: 0, rx: 0.024, ry: 0.027, pow: 2.1 },
+    { z: 0.03, y: 0, rx: 0.031, ry: 0.035, pow: 2.1 }, // rolled tactical jacket cuff lip
+    { z: 0.14, y: 0, rx: 0.036, ry: 0.041, pow: 2.2 },
+    { z: 0.30, y: 0, rx: 0.044, ry: 0.049, pow: 2.2 },
+    { z: 0.48, y: 0, rx: 0.052, ry: 0.056, pow: 2.2 }
+  ], 22);
+  leftForearmGroup.add(new THREE.Mesh(lSleeveGeo, sleeveMat));
+  gunGroup.add(leftForearmGroup);
+
+  // --- RIGHT TRIGGER HAND & COMBAT SLEEVE (Sculpted Matte-Black Armored Glove on Pistol Grip) ---
+  const rightHandGroup = new THREE.Group();
+  rightHandGroup.position.set(gripPos[0], gripPos[1], gripPos[2]);
+
+  const rGloveParts = [];
+  const rArmorParts = [];
+  const rSleeveParts = [];
+
+  // Right palm cupping right/back of pistol grip
+  const rPalmGeo = loftedHull([
+    { z: 0.058, y: 0.004, rx: 0.016, ry: 0.022, pow: 2.0 },
+    { z: 0.026, y: 0.002, rx: 0.018, ry: 0.026, pow: 2.1 },
+    { z: -0.006, y: -0.002, rx: 0.016, ry: 0.025, pow: 2.1 }
+  ], 20);
+  pushPart(rGloveParts, rPalmGeo, 0.012, 0, 0, -0.25, 0, 0.18);
+  rPalmGeo.dispose();
+
+  const rKnuckle = loftedHull([
+    { z: 0.020, y: 0.006, rx: 0.007, ry: 0.022, pow: 2.2 },
+    { z: -0.005, y: 0.0, rx: 0.008, ry: 0.023, pow: 2.2 }
+  ], 16);
+  pushPart(rArmorParts, rKnuckle, 0.025, 0.002, 0, -0.25, 0, 0.18);
+  rKnuckle.dispose();
+
+  // Trigger finger angled forward cleanly into trigger guard
+  const rTrigFinger = taperedCurveTube([
+    new THREE.Vector3(0.018, 0.014, -0.004),
+    new THREE.Vector3(0.017, 0.018, -0.032),
+    new THREE.Vector3(0.004, 0.018, -0.056)
+  ], 14, 8, (t) => 0.0075 * (1.0 - t * 0.2));
+  pushPart(rGloveParts, rTrigFinger);
+  rTrigFinger.dispose();
+
+  // 3 curled fingers wrapping front of grip + thumb over left tang
+  for (let f = 0; f < 3; f++) {
+    const yF = -0.004 - f * 0.016;
+    const fGeo = taperedCurveTube([
+      new THREE.Vector3(0.018, yF, 0.004),
+      new THREE.Vector3(0.014, yF - 0.003, -0.020),
+      new THREE.Vector3(-0.008, yF - 0.004, -0.024),
+      new THREE.Vector3(-0.020, yF - 0.002, -0.008)
+    ], 14, 8, () => 0.0078);
+    pushPart(rGloveParts, fGeo);
+    fGeo.dispose();
+  }
+  const rThumb = taperedCurveTube([
+    new THREE.Vector3(0.008, 0.022, 0.024),
+    new THREE.Vector3(-0.010, 0.026, 0.008),
+    new THREE.Vector3(-0.020, 0.018, -0.012)
+  ], 12, 8, (t) => 0.009 * (1.0 - t * 0.2));
+  pushPart(rGloveParts, rThumb);
+  rThumb.dispose();
+
+  const rWrist = loftedHull([
+    { z: 0.055, y: 0.004, rx: 0.019, ry: 0.024, pow: 2.0 },
+    { z: 0.095, y: -0.006, rx: 0.023, ry: 0.027, pow: 2.0 }
+  ], 18);
+  pushPart(rGloveParts, rWrist, 0.016, 0, 0, -0.15, 0.12);
+  rWrist.dispose();
+
+  const rSleeve = taperedCurveTube([
+    new THREE.Vector3(0.022, -0.008, 0.088),
+    new THREE.Vector3(0.068, -0.055, 0.21),
+    new THREE.Vector3(0.135, -0.115, 0.38)
+  ], 18, 16, (t) => 0.032 + t * 0.020);
+  pushPart(rSleeveParts, rSleeve);
+  rSleeve.dispose();
+
+  const mRGlove = mergeBucket(rGloveParts, gloveMat);
+  const mRArmor = mergeBucket(rArmorParts, knuckleArmorMat);
+  const mRSleeve = mergeBucket(rSleeveParts, sleeveMat);
+  if (mRGlove) rightHandGroup.add(mRGlove);
+  if (mRArmor) rightHandGroup.add(mRArmor);
+  if (mRSleeve) rightHandGroup.add(mRSleeve);
+  gunGroup.add(rightHandGroup);
+
+  // Pre-allocated vectors for zero-GC forearm aiming every frame
+  const _restPos = new THREE.Vector3(supportPos[0], supportPos[1], supportPos[2]);
+  const _restRot = new THREE.Euler(supportRot[0], supportRot[1], supportRot[2]);
+  const _magGrab = new THREE.Vector3(magGrabPos[0], magGrabPos[1], magGrabPos[2]);
+  const _beltPos = new THREE.Vector3(-0.09, -0.29, -0.04);
+  const _boltPos = new THREE.Vector3(boltPos[0], boltPos[1], boltPos[2]);
+  const _elbowAnchor = new THREE.Vector3(-0.24, -0.22, 0.16);
+  const _wristOffset = new THREE.Vector3(-0.012, -0.008, 0.098);
+  const _wristPos = new THREE.Vector3();
+  const _handPos = new THREE.Vector3();
+  const _forearmDir = new THREE.Vector3();
+  const _plusZ = new THREE.Vector3(0, 0, 1);
+  const _tmpQuat = new THREE.Quaternion();
+  const _magDir = new THREE.Vector3(magAxis[0], magAxis[1], magAxis[2]).normalize();
+
+  const smooth = (edge0, edge1, x) => {
+    const t = Math.max(0, Math.min(1, (x - edge0) / (edge1 - edge0)));
+    return t * t * (3 - 2 * t);
+  };
+
+  function updateArmPose() {
+    _wristPos.copy(_wristOffset).applyEuler(leftHandPivot.rotation).add(leftHandPivot.position);
+    _forearmDir.copy(_elbowAnchor).sub(_wristPos);
+    if (_forearmDir.lengthSq() > 1e-6) {
+      _forearmDir.normalize();
+      leftForearmGroup.position.copy(_wristPos);
+      _tmpQuat.setFromUnitVectors(_plusZ, _forearmDir);
+      leftForearmGroup.quaternion.copy(_tmpQuat);
+    }
+  }
+  updateArmPose();
+
+  return {
+    reloadMode,
+    magDir: _magDir,
+    update(reloadProg, pumpDelta = 0, magPivot = null, boltMesh = null, boltRestZ = 0) {
+      if (reloadProg <= 0) {
+        leftHandPivot.position.copy(_restPos);
+        if (pumpDelta !== 0 && reloadMode === 'pump_shells') {
+          leftHandPivot.position.z += pumpDelta;
+        }
+        leftHandPivot.rotation.copy(_restRot);
+        if (magPivot) {
+          magPivot.position.set(0, 0, 0);
+          magPivot.rotation.set(0, 0, 0);
+          magPivot.visible = true;
+        }
+        updateArmPose();
+        return;
+      }
+
+      const p = reloadProg;
+      // Smooth multi-stage Tactical Reload choreography (0.0 -> 1.0)
+      const tiltIn = smooth(0.0, 0.20, p) * (1.0 - smooth(0.82, 1.0, p));
+      const rackPhase = smooth(0.62, 0.72, p) * (1.0 - smooth(0.80, 0.90, p));
+      const rackPull = smooth(0.69, 0.76, p) * (1.0 - smooth(0.76, 0.84, p));
+
+      if (reloadMode === 'pump_shells') {
+        // Shotgun: drop to belt, feed shells into bottom port, rack walnut pump back & forward!
+        const reachBelt = smooth(0.06, 0.24, p) * (1.0 - smooth(0.28, 0.44, p));
+        const feedPort = smooth(0.24, 0.42, p) * (1.0 - smooth(0.56, 0.68, p));
+        const pumpRack = smooth(0.64, 0.73, p) * (1.0 - smooth(0.80, 0.90, p));
+        _handPos.copy(_restPos);
+        if (p < 0.62) {
+          _handPos.lerp(_beltPos, reachBelt);
+          _handPos.lerp(_magGrab, feedPort);
+          leftHandPivot.rotation.set(
+            _restRot.x - 0.35 * (reachBelt + feedPort),
+            _restRot.y + 0.40 * (reachBelt + feedPort),
+            _restRot.z + 0.55 * (reachBelt + feedPort)
+          );
+        } else {
+          _handPos.z += pumpRack * 0.095;
+          leftHandPivot.rotation.copy(_restRot);
+        }
+        leftHandPivot.position.copy(_handPos);
+        updateArmPose();
+        return { rackAmount: pumpRack, insertBump: smooth(0.46, 0.52, p) * (1 - smooth(0.52, 0.58, p)) };
+      }
+
+      // Magazine-fed Tactical Reload:
+      // 0.00-0.20: reach magwell, 0.20-0.42: pull empty mag down to belt, 0.42-0.60: slam fresh mag in,
+      // 0.60-0.84: reach up to rack bolt / cycle core, 0.84-1.00: re-grip forend!
+      if (p < 0.22) {
+        const t = smooth(0.0, 0.20, p);
+        _handPos.copy(_restPos).lerp(_magGrab, t);
+        leftHandPivot.rotation.set(
+          _restRot.x - 0.22 * t,
+          _restRot.y + 0.34 * t,
+          _restRot.z + 0.45 * t
+        );
+      } else if (p < 0.42) {
+        const t = smooth(0.22, 0.39, p);
+        _handPos.copy(_magGrab).lerp(_beltPos, t);
+        leftHandPivot.rotation.set(
+          _restRot.x - 0.22 - 0.28 * t,
+          _restRot.y + 0.34,
+          _restRot.z + 0.45 + 0.25 * t
+        );
+        if (magPivot) {
+          magPivot.position.copy(_magDir).multiplyScalar(t * 0.22);
+          magPivot.rotation.x = t * 0.18;
+          magPivot.visible = t < 0.92;
+        }
+      } else if (p < 0.61) {
+        const t = smooth(0.42, 0.57, p);
+        _handPos.copy(_beltPos).lerp(_magGrab, t);
+        leftHandPivot.rotation.set(
+          _restRot.x - 0.50 + 0.28 * t,
+          _restRot.y + 0.34,
+          _restRot.z + 0.70 - 0.25 * t
+        );
+        if (magPivot) {
+          magPivot.visible = t > 0.08;
+          magPivot.position.copy(_magDir).multiplyScalar((1.0 - t) * 0.22);
+          magPivot.rotation.x = (1.0 - t) * 0.14;
+        }
+      } else if (p < 0.85) {
+        const goBolt = smooth(0.61, 0.70, p);
+        const goRest = smooth(0.79, 0.85, p);
+        _handPos.copy(_magGrab).lerp(_boltPos, goBolt).lerp(_restPos, goRest);
+        _handPos.z += rackPull * 0.068;
+        leftHandPivot.rotation.set(
+          _restRot.x - 0.22 * (1 - goRest),
+          _restRot.y + 0.34 * (1 - goRest) - 0.22 * rackPhase,
+          _restRot.z + 0.45 * (1 - goRest) - 0.25 * rackPhase
+        );
+        if (magPivot) {
+          magPivot.position.set(0, 0, 0);
+          magPivot.rotation.set(0, 0, 0);
+          magPivot.visible = true;
+        }
+      } else {
+        const t = smooth(0.85, 1.0, p);
+        _handPos.copy(_restPos);
+        leftHandPivot.rotation.set(
+          _restRot.x * t,
+          _restRot.y * t,
+          _restRot.z * t
+        );
+        if (magPivot) {
+          magPivot.position.set(0, 0, 0);
+          magPivot.rotation.set(0, 0, 0);
+          magPivot.visible = true;
+        }
+      }
+
+      if (boltMesh) {
+        boltMesh.position.z = boltRestZ + rackPull * 0.065;
+      }
+
+      leftHandPivot.position.copy(_handPos);
+      updateArmPose();
+      return {
+        tiltIn,
+        rackAmount: rackPull,
+        insertBump: smooth(0.54, 0.58, p) * (1.0 - smooth(0.58, 0.64, p))
+      };
+    }
+  };
+}
+
 function addGlowHalo(parent, glowTex, colorHex, x, y, z, scale = 0.14, opacity = 0.72) {
   const mat = new THREE.SpriteMaterial({
     map: glowTex,
@@ -1725,8 +2201,10 @@ function addReflexOptic(gunGroup, frameBucket, darkBucket, accentBucket, reticle
   return { outerHolo };
 }
 
-export function createWeaponRig(weaponId, renderer, muzzleTex) {
+export function createWeaponRig(weaponId, renderer, muzzleTex, options = {}) {
+  const { includeHands = false } = options;
   const def = getWeaponDef(weaponId);
+  const tex = getWeaponTextures(renderer);
   const {
     brushedMap,
     brushedNormal,
@@ -1746,7 +2224,7 @@ export function createWeaponRig(weaponId, renderer, muzzleTex) {
     thunderEmissive,
     thunderRough,
     thunderNorm
-  } = getWeaponTextures(renderer);
+  } = tex;
 
   const gunGroup = new THREE.Group();
   const mainParts = [];
@@ -1755,6 +2233,13 @@ export function createWeaponRig(weaponId, renderer, muzzleTex) {
   const steelParts = [];
   const accentParts = [];
   const animHooks = [];
+  let magPivot = null;
+  let boltRef = null;
+  let boltRestZ = 0;
+  let shotgunPumpRef = null;
+  let lastPumpDelta = 0;
+  let lastReloadRack = 0;
+  let handCfg = {};
 
   let mainColor = 0x323946;
   let mainMetal = 0.86;
@@ -1943,17 +2428,19 @@ export function createWeaponRig(weaponId, renderer, muzzleTex) {
     pushPart(accentParts, lockCollar, 0, 0.008, 0);
     lockCollar.dispose();
 
-    // Curved ergonomic polymer PMAG with ribbed gripping bands
+    // Curved ergonomic polymer PMAG separated into magPivot for multi-stage tactical reload
+    magPivot = new THREE.Group();
     const magCurve = taperedCurveTube([
       new THREE.Vector3(0, -0.025, -0.068),
       new THREE.Vector3(0, -0.080, -0.072),
       new THREE.Vector3(0, -0.142, -0.088)
     ], 16, 14, () => [0.012, 0.029]);
-    pushPart(darkParts, magCurve);
-    magCurve.dispose();
     const magPad = chamferedBox(0.028, 0.014, 0.064, 0.003, 2);
-    pushPart(polyParts, magPad, 0, -0.148, -0.090, -0.24);
-    magPad.dispose();
+    const magPadMesh = new THREE.Mesh(magPad, polyMat);
+    magPadMesh.position.set(0, -0.148, -0.090);
+    magPadMesh.rotation.x = -0.24;
+    magPivot.add(new THREE.Mesh(magCurve, darkMat), magPadMesh);
+    gunGroup.add(magPivot);
 
     // Buffer tube + Sculpted Angled Tactical Stock with Cheek Weld & Curved Buttpad
     const bufTube = lathePart([[0.13, 0.017], [0.28, 0.016]], 20);
@@ -1981,11 +2468,21 @@ export function createWeaponRig(weaponId, renderer, muzzleTex) {
 
     addErgonomicGrip(polyParts, darkParts, steelParts, 0, -0.018, 0.072, 0.045);
 
-    // Sculpted reciprocating bolt carrier
     const boltGeo = chamferedBox(0.010, 0.014, 0.068, 0.003, 2);
     const boltMesh = new THREE.Mesh(boltGeo, steelMat);
     boltMesh.position.set(0.024, 0.014, 0.01);
     gunGroup.add(boltMesh);
+    boltRef = boltMesh;
+    boltRestZ = 0.01;
+
+    handCfg = {
+      supportPos: [-0.026, -0.012, -0.28],
+      gripPos: [0, -0.044, 0.092],
+      magGrabPos: [-0.016, -0.105, -0.082],
+      boltPos: [-0.036, 0.020, -0.01],
+      reloadMode: 'mag',
+      magAxis: [0, -0.96, -0.26]
+    };
 
     addReflexOptic(gunGroup, mainParts, darkParts, accentParts, 0xff3b3b, 'standard', glowTex);
 
@@ -2128,9 +2625,19 @@ export function createWeaponRig(weaponId, renderer, muzzleTex) {
     fiberBead.position.set(0, OPTIC_CENTER_Y, -0.635);
     gunGroup.add(fiberBead);
 
+    shotgunPumpRef = pumpMesh;
+    handCfg = {
+      supportPos: [-0.028, -0.022, -0.30],
+      gripPos: [0, -0.044, 0.092],
+      magGrabPos: [-0.014, -0.045, -0.03],
+      boltPos: [-0.028, -0.022, -0.30],
+      reloadMode: 'pump_shells'
+    };
+
     animHooks.push((_el, _dt, fireImpulse) => {
       const cycle = Math.sin(Math.min(1, fireImpulse * 1.4) * Math.PI);
-      pumpMesh.position.z = -0.30 + cycle * 0.085;
+      lastPumpDelta = cycle * 0.085;
+      pumpMesh.position.z = -0.30 + lastPumpDelta;
     });
   }
 
@@ -2152,18 +2659,22 @@ export function createWeaponRig(weaponId, renderer, muzzleTex) {
     pushPart(mainParts, hullGeo);
     hullGeo.dispose();
 
-    // Angled contoured forward magwell & glowing beveled stick magazine
+    // Angled contoured forward magwell & detachable glowing beveled stick magazine
     const magwell = chamferedBox(0.044, 0.13, 0.058, 0.008, 3);
     pushPart(polyParts, magwell, 0, -0.055, -0.135, -0.36);
     magwell.dispose();
+
+    magPivot = new THREE.Group();
     const stickMag = chamferedBox(0.032, 0.18, 0.042, 0.006, 3);
-    pushPart(darkParts, stickMag, 0, -0.112, -0.165, -0.36);
-    stickMag.dispose();
+    const stickMagMesh = new THREE.Mesh(stickMag, darkMat);
+    stickMagMesh.position.set(0, -0.112, -0.165);
+    stickMagMesh.rotation.x = -0.36;
 
     const magNeon = new THREE.Mesh(chamferedBox(0.036, 0.11, 0.010, 0.003, 2), neonPink);
     magNeon.position.set(0, -0.122, -0.182);
     magNeon.rotation.x = -0.36;
-    gunGroup.add(magNeon);
+    magPivot.add(stickMagMesh, magNeon);
+    gunGroup.add(magPivot);
 
     // Curved ergonomic grip & sculpted tubular folding PDW brace
     addErgonomicGrip(polyParts, darkParts, steelParts, 0, -0.008, 0.092, 0.042);
@@ -2233,11 +2744,21 @@ export function createWeaponRig(weaponId, renderer, muzzleTex) {
     rotorGroup.add(coreRod);
     gunGroup.add(rotorGroup);
 
-    // Reciprocating side charging bolt on neon hyper-SMG
     const neonBoltGeo = chamferedBox(0.009, 0.011, 0.044, 0.0025, 2);
     const neonBolt = new THREE.Mesh(neonBoltGeo, steelMat);
     neonBolt.position.set(0.027, 0.026, -0.02);
     gunGroup.add(neonBolt);
+    boltRef = neonBolt;
+    boltRestZ = -0.02;
+
+    handCfg = {
+      supportPos: [-0.027, -0.010, -0.25],
+      gripPos: [0, -0.038, 0.110],
+      magGrabPos: [-0.018, -0.108, -0.162],
+      boltPos: [-0.036, 0.028, -0.02],
+      reloadMode: 'mag',
+      magAxis: [0, -Math.cos(0.36), -Math.sin(0.36)]
+    };
 
     addGlowHalo(gunGroup, glowTex, 0xff2a85, 0, 0.018, -0.05, 0.16, 0.65);
     addGlowHalo(gunGroup, glowTex, 0x06b6d4, 0, 0.012, -0.45, 0.13, 0.55);
@@ -2343,7 +2864,7 @@ export function createWeaponRig(weaponId, renderer, muzzleTex) {
     // Contoured rear spade grip tucked cleanly beneath motor housing
     addErgonomicGrip(polyParts, darkParts, steelParts, 0, -0.062, 0.125, 0.042);
 
-    // Solid closed Rounded 100-round Helical Ammo Drum + curved feed chute
+    // Solid closed Rounded 100-round Helical Ammo Drum (detachable in magPivot) + curved feed chute
     const drumGeo = lathePart([
       [-0.068, 0.0],
       [-0.065, 0.052],
@@ -2355,8 +2876,21 @@ export function createWeaponRig(weaponId, renderer, muzzleTex) {
       [0.068, 0.0]
     ], 28);
     drumGeo.rotateY(Math.PI / 2);
-    pushPart(polyParts, drumGeo, 0.02, -0.125, -0.03);
-    drumGeo.dispose();
+    magPivot = new THREE.Group();
+    const drumMesh = new THREE.Mesh(drumGeo, polyMat);
+    drumMesh.position.set(0.02, -0.125, -0.03);
+    magPivot.add(drumMesh);
+    gunGroup.add(magPivot);
+
+    handCfg = {
+      supportPos: [-0.098, 0.016, -0.20],
+      supportRot: [0, 0, -0.32],
+      gripPos: [0, -0.088, 0.145],
+      magGrabPos: [-0.015, -0.135, -0.03],
+      boltPos: [-0.075, -0.015, -0.02],
+      reloadMode: 'mag',
+      magAxis: [0, -1, 0]
+    };
 
     const chuteGeo = taperedCurveTube([
       new THREE.Vector3(0.04, -0.09, -0.03),
@@ -2522,7 +3056,8 @@ export function createWeaponRig(weaponId, renderer, muzzleTex) {
       ridge.dispose();
     }
 
-    // Lathe-turned Organic Mutagen Sac Ampoule nested smoothly inside mid-body!
+    // Lathe-turned Organic Mutagen Sac Ampoule nested inside magPivot for tactical extraction!
+    magPivot = new THREE.Group();
     const sacGeo = lathePart([
       [-0.12, 0.012],
       [-0.14, 0.030],
@@ -2534,7 +3069,17 @@ export function createWeaponRig(weaponId, renderer, muzzleTex) {
     ], 24);
     const tankGlass = new THREE.Mesh(sacGeo, bioFluidMat);
     tankGlass.position.set(0, 0.008, 0);
-    gunGroup.add(tankGlass);
+    magPivot.add(tankGlass);
+    gunGroup.add(magPivot);
+
+    handCfg = {
+      supportPos: [-0.034, -0.016, -0.25],
+      gripPos: [0, -0.056, 0.092],
+      magGrabPos: [-0.022, -0.026, -0.23],
+      boltPos: [-0.038, 0.016, -0.08],
+      reloadMode: 'mag',
+      magAxis: [0, -1, 0]
+    };
 
     // 4 Organic Ribcage Bone-Arches curving around the glowing fluid ampoule
     const ribs = [];
@@ -2692,10 +3237,23 @@ export function createWeaponRig(weaponId, renderer, muzzleTex) {
 
     addErgonomicGrip(polyParts, darkParts, steelParts, 0, -0.018, 0.085, 0.042);
 
-    // Beveled angled energy capacitor magazine
+    // Beveled angled energy capacitor magazine inside magPivot
+    magPivot = new THREE.Group();
     const capMag = chamferedBox(0.030, 0.115, 0.056, 0.006, 3);
-    pushPart(darkParts, capMag, 0, -0.078, -0.075, -0.24);
-    capMag.dispose();
+    const capMagMesh = new THREE.Mesh(capMag, darkMat);
+    capMagMesh.position.set(0, -0.078, -0.075);
+    capMagMesh.rotation.x = -0.24;
+    magPivot.add(capMagMesh);
+    gunGroup.add(magPivot);
+
+    handCfg = {
+      supportPos: [-0.026, -0.016, -0.29],
+      gripPos: [0, -0.044, 0.105],
+      magGrabPos: [-0.016, -0.088, -0.082],
+      boltPos: [-0.034, 0.022, -0.06],
+      reloadMode: 'mag',
+      magAxis: [0, -Math.cos(0.24), -Math.sin(0.24)]
+    };
 
     // Swept open skeleton cyber stock
     const stTop = taperedCurveTube([
@@ -2841,9 +3399,22 @@ export function createWeaponRig(weaponId, renderer, muzzleTex) {
     pushPart(darkParts, strut);
     strut.dispose();
 
+    magPivot = new THREE.Group();
     const cellMag = chamferedBox(0.036, 0.11, 0.064, 0.008, 3);
-    pushPart(darkParts, cellMag, 0, -0.075, -0.095, -0.18);
-    cellMag.dispose();
+    const cellMagMesh = new THREE.Mesh(cellMag, darkMat);
+    cellMagMesh.position.set(0, -0.075, -0.095);
+    cellMagMesh.rotation.x = -0.18;
+    magPivot.add(cellMagMesh);
+    gunGroup.add(magPivot);
+
+    handCfg = {
+      supportPos: [-0.032, -0.022, -0.28],
+      gripPos: [0, -0.050, 0.105],
+      magGrabPos: [-0.018, -0.085, -0.10],
+      boltPos: [-0.040, 0.016, -0.12],
+      reloadMode: 'mag',
+      magAxis: [0, -Math.cos(0.18), -Math.sin(0.18)]
+    };
 
     // Sculpted lower plasma cradle
     const cradle = loftedHull([
@@ -3029,29 +3600,37 @@ export function createWeaponRig(weaponId, renderer, muzzleTex) {
 
     addErgonomicGrip(polyParts, darkParts, steelParts, 0, -0.018, 0.086, 0.044);
 
-    // Sculpted 3D Curved Faceted Energy Magazine with glowing gold core conduits
+    // Sculpted 3D Curved Faceted Energy Magazine with glowing gold core conduits inside magPivot
+    magPivot = new THREE.Group();
     const etMagGeo = taperedCurveTube([
       new THREE.Vector3(0, -0.018, -0.075),
       new THREE.Vector3(0, -0.095, -0.094),
       new THREE.Vector3(0, -0.175, -0.128)
     ], 16, 10, (t) => [0.0135 * (1.0 - t * 0.12), 0.028 * (1.0 - t * 0.15)]);
-    pushPart(darkParts, etMagGeo);
-    etMagGeo.dispose();
     const magClaw = taperedCurveTube([
       new THREE.Vector3(0, -0.160, -0.122),
       new THREE.Vector3(0, -0.192, -0.145),
       new THREE.Vector3(0, -0.178, -0.105)
     ], 10, 8, (t) => [0.016 * (1.0 - t * 0.45), 0.012]);
-    pushPart(mainParts, magClaw);
-    magClaw.dispose();
+    magPivot.add(new THREE.Mesh(etMagGeo, darkMat), new THREE.Mesh(magClaw, mainMat));
     for (const side of [-1, 1]) {
       const magVein = taperedCurveTube([
         new THREE.Vector3(side * 0.013, -0.036, -0.080),
         new THREE.Vector3(side * 0.013, -0.102, -0.098),
         new THREE.Vector3(side * 0.012, -0.156, -0.120)
       ], 12, 6, () => 0.0022);
-      gunGroup.add(new THREE.Mesh(magVein, aurGold));
+      magPivot.add(new THREE.Mesh(magVein, aurGold));
     }
+    gunGroup.add(magPivot);
+
+    handCfg = {
+      supportPos: [-0.032, -0.008, -0.26],
+      gripPos: [0, -0.046, 0.106],
+      magGrabPos: [-0.016, -0.112, -0.105],
+      boltPos: [-0.038, 0.020, -0.13],
+      reloadMode: 'mag',
+      magAxis: [0, -0.94, -0.34]
+    };
 
     // 3D Sculpted Multi-Arc Skeletal Aurelian Stock (true 3D curved struts, zero flat plank cutout!)
     const stTopArc = taperedCurveTube([
@@ -3401,28 +3980,36 @@ export function createWeaponRig(weaponId, renderer, muzzleTex) {
     // 5. Twin Angled Ventral Grip + Forward-Canted Gold & Obsidian Storm-Cell Magazine (Signature V-Stance!)
     addErgonomicGrip(polyParts, accentParts, steelParts, 0, -0.022, 0.095, 0.044);
 
-    // Forward-canted sculpted storm-cell magazine (angles forward as it descends!)
+    // Forward-canted sculpted storm-cell magazine inside magPivot
+    magPivot = new THREE.Group();
     const stormMag = taperedCurveTube([
       new THREE.Vector3(0, -0.020, -0.045),
       new THREE.Vector3(0, -0.088, -0.082),
       new THREE.Vector3(0, -0.155, -0.125)
     ], 14, 10, (t) => [0.0135 * (1.0 - t * 0.14), 0.026 * (1.0 - t * 0.16)]);
-    pushPart(darkParts, stormMag);
-    stormMag.dispose();
     const magGoldFrame = taperedCurveTube([
       new THREE.Vector3(0, -0.028, -0.068),
       new THREE.Vector3(0, -0.148, -0.142),
       new THREE.Vector3(0, -0.165, -0.112)
     ], 12, 8, (t) => [0.0155 * (1.0 - t * 0.25), 0.010]);
-    pushPart(accentParts, magGoldFrame);
-    magGoldFrame.dispose();
+    magPivot.add(new THREE.Mesh(stormMag, darkMat), new THREE.Mesh(magGoldFrame, accentMat));
     for (const side of [-1, 1]) {
       const magVein = taperedCurveTube([
         new THREE.Vector3(side * 0.013, -0.036, -0.054),
         new THREE.Vector3(side * 0.012, -0.132, -0.116)
       ], 10, 6, () => 0.0022);
-      gunGroup.add(new THREE.Mesh(magVein, stormCyan));
+      magPivot.add(new THREE.Mesh(magVein, stormCyan));
     }
+    gunGroup.add(magPivot);
+
+    handCfg = {
+      supportPos: [-0.032, -0.008, -0.28],
+      gripPos: [0, -0.050, 0.114],
+      magGrabPos: [-0.016, -0.105, -0.095],
+      boltPos: [-0.038, 0.024, -0.08],
+      reloadMode: 'mag',
+      magAxis: [0, -0.86, -0.51]
+    };
 
     // 6. Signature Split Swallowtail V-Pronged Platinum Stock + Crackling Storm Matrix Core!
     const stockTopProng = taperedCurveTube([
@@ -3666,6 +4253,9 @@ export function createWeaponRig(weaponId, renderer, muzzleTex) {
   if (mSteel) gunGroup.add(mSteel);
   if (mAccent) gunGroup.add(mAccent);
 
+  // First-person sculpted tactical armored gloves + sleeves (gameplay view only, never in Armory!)
+  const handsRig = includeHands ? createFirstPersonHands(gunGroup, tex, handCfg) : null;
+
   let muzzleSprite = null;
   let muzzleLight = null;
   if (muzzleTex) {
@@ -3693,8 +4283,17 @@ export function createWeaponRig(weaponId, renderer, muzzleTex) {
     gunGroup,
     muzzleSprite,
     muzzleLight,
-    animate(elapsed, delta, fireImpulse, viewportHalfH) {
+    animate(elapsed, delta, fireImpulse, viewportHalfH, reloadProgress = 0) {
       for (const fn of animHooks) fn(elapsed, delta, fireImpulse, viewportHalfH);
+      let handRes = null;
+      if (handsRig) {
+        handRes = handsRig.update(reloadProgress, lastPumpDelta, magPivot, boltRef, boltRestZ);
+        lastReloadRack = handRes && reloadProgress > 0 ? (handRes.rackAmount || 0) : 0;
+        if (shotgunPumpRef && reloadProgress > 0) {
+          shotgunPumpRef.position.z = -0.30 + lastPumpDelta + lastReloadRack * 0.095;
+        }
+      }
+      return handRes;
     }
   };
 }

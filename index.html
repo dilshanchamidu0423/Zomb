@@ -720,25 +720,116 @@
     #loading {
       position: fixed;
       inset: 0;
+      background: #0a0e18;
+      z-index: 30;
+      overflow: hidden;
+      transition: opacity 0.42s ease;
+      user-select: none;
+    }
+    #loading.hidden { opacity: 0; pointer-events: none; }
+    #loading.ready { cursor: pointer; }
+
+    #splash-bg {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      object-position: center center;
+      display: block;
+      pointer-events: none;
+    }
+    #splash-vignette {
+      position: absolute;
+      inset: 0;
+      background: linear-gradient(
+        to top,
+        rgba(7, 9, 17, 0.90) 0%,
+        rgba(7, 9, 17, 0.50) 22%,
+        rgba(7, 9, 17, 0.08) 46%,
+        transparent 74%
+      );
+      pointer-events: none;
+    }
+    #splash-bottom-slot {
+      position: absolute;
+      left: 50%;
+      bottom: clamp(26px, 6.2vh, 62px);
+      transform: translateX(-50%);
+      width: min(520px, 84vw);
+      min-height: 54px;
       display: flex;
       flex-direction: column;
       align-items: center;
       justify-content: center;
-      background: #141b24;
-      z-index: 30;
-      transition: opacity 0.4s ease;
+      pointer-events: none;
+      z-index: 2;
     }
-    #loading.hidden { opacity: 0; pointer-events: none; }
-    .spinner {
-      width: 44px;
-      height: 44px;
-      border: 3px solid rgba(255, 255, 255, 0.15);
-      border-top-color: #63b3ed;
-      border-radius: 50%;
-      animation: spin 0.8s linear infinite;
-      margin-bottom: 14px;
+    #splash-progress-wrap {
+      width: 100%;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 8px;
     }
-    @keyframes spin { to { transform: rotate(360deg); } }
+    #splash-progress-wrap.hidden { display: none; }
+    .splash-progress-meta {
+      width: 100%;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-family: "Chakra Petch", sans-serif;
+      font-size: 13px;
+      font-weight: 700;
+      letter-spacing: 1.6px;
+      text-transform: uppercase;
+      color: #f1f5f9;
+      text-shadow: 0 2px 8px rgba(0, 0, 0, 0.95);
+    }
+    #loading-pct {
+      font-family: "JetBrains Mono", monospace;
+      color: #4ade80;
+      font-variant-numeric: tabular-nums;
+    }
+    .splash-bar-track {
+      width: 100%;
+      height: 12px;
+      background: rgba(10, 14, 24, 0.86);
+      border: 1.5px solid rgba(255, 255, 255, 0.24);
+      border-radius: 6px;
+      padding: 2px;
+      box-shadow: 0 6px 24px rgba(0, 0, 0, 0.82);
+      overflow: hidden;
+    }
+    #loading-bar-fill {
+      width: 0%;
+      height: 100%;
+      border-radius: 4px;
+      background: linear-gradient(90deg, #4ade80 0%, #22d3ee 55%, #e879f9 100%);
+      box-shadow: 0 0 14px rgba(74, 222, 128, 0.72);
+      transition: width 0.16s ease-out;
+    }
+    #click-to-enter {
+      display: none;
+      font-family: "Chakra Petch", sans-serif;
+      font-size: clamp(22px, 2.8vw, 32px);
+      font-weight: 700;
+      letter-spacing: 5px;
+      text-transform: uppercase;
+      color: #ffffff;
+      text-shadow:
+        0 0 18px rgba(74, 222, 128, 0.9),
+        0 0 36px rgba(34, 211, 238, 0.45),
+        0 3px 10px rgba(0, 0, 0, 0.98);
+      animation: pulseEnter 1.55s ease-in-out infinite;
+    }
+    #click-to-enter.visible {
+      display: block;
+    }
+    @keyframes pulseEnter {
+      0%, 100% { opacity: 0.78; transform: scale(1); }
+      50% { opacity: 1; transform: scale(1.045); }
+    }
   </style>
   <script type="importmap">
     {
@@ -751,8 +842,20 @@
 </head>
 <body>
   <div id="loading">
-    <div class="spinner"></div>
-    <div id="loading-text">Loading 3D Zombie Assets & Animations...</div>
+    <img id="splash-bg" src="/assets/aistudio/Zombie_Juice_Tycoon__Neon_Outbreak_1a39339f.jpg" alt="Zombie Juice Tycoon Start Screen" fetchpriority="high" />
+    <div id="splash-vignette"></div>
+    <div id="splash-bottom-slot">
+      <div id="splash-progress-wrap">
+        <div class="splash-progress-meta">
+          <span id="loading-text">LOADING ASSETS...</span>
+          <span id="loading-pct">0%</span>
+        </div>
+        <div class="splash-bar-track">
+          <div id="loading-bar-fill"></div>
+        </div>
+      </div>
+      <div id="click-to-enter">CLICK TO ENTER</div>
+    </div>
   </div>
 
   <div id="damage-overlay"></div>
@@ -763,6 +866,8 @@
       Click anywhere to deploy.<br>
       <span class="key">WASD</span> Move &nbsp;
       <span class="key">Shift</span> Sprint &nbsp;
+      <span class="key">C</span> Crouch &nbsp;
+      <span class="key">Shift + C</span> Slide &nbsp;
       <span class="key">Space</span> Jump<br>
       <span class="key">Left Click</span> Shoot &nbsp;
       <span class="key">Right Click (Hold)</span> Scope &nbsp;
@@ -885,7 +990,7 @@
 
   <div id="hud-bottom">
     <div class="panel">
-      <div class="bar-label"><span>HEALTH</span><span id="hp-text">100</span></div>
+      <div class="bar-label"><span>HEALTH <span id="stance-badge" style="color:#38bdf8;margin-left:8px;letter-spacing:1.2px;"></span></span><span id="hp-text">100</span></div>
       <div class="bar-track"><div id="hp-fill"></div></div>
     </div>
     <div class="panel" id="ammo-display">
@@ -907,6 +1012,30 @@
     // UI Elements
     const loadingEl = document.getElementById('loading');
     const loadingTextEl = document.getElementById('loading-text');
+    const splashProgressWrap = document.getElementById('splash-progress-wrap');
+    const loadingBarFillEl = document.getElementById('loading-bar-fill');
+    const loadingPctEl = document.getElementById('loading-pct');
+    const clickToEnterEl = document.getElementById('click-to-enter');
+    let assetsReady = false;
+    let enteredHome = false;
+
+    function setLoadProgress(pct, label) {
+      const clamped = Math.max(0, Math.min(100, Math.round(pct)));
+      loadingBarFillEl.style.width = `${clamped}%`;
+      loadingPctEl.textContent = `${clamped}%`;
+      if (label) loadingTextEl.textContent = label;
+    }
+    setLoadProgress(4, 'INITIALIZING ENGINE...');
+
+    function enterGameHome(e) {
+      if (e) e.stopPropagation();
+      if (!assetsReady || enteredHome) return;
+      enteredHome = true;
+      initAudio();
+      loadingEl.classList.add('hidden');
+      blockerEl.classList.remove('hidden');
+    }
+    loadingEl.addEventListener('click', enterGameHome);
     const blockerEl = document.getElementById('blocker');
     const blockerTitle = document.getElementById('blocker-title');
     const blockerDesc = document.getElementById('blocker-desc');
@@ -938,6 +1067,7 @@
     const weaponNameHudEl = document.getElementById('weapon-name-hud');
     const hpFillEl = document.getElementById('hp-fill');
     const hpTextEl = document.getElementById('hp-text');
+    const stanceBadgeEl = document.getElementById('stance-badge');
     const ammoCountEl = document.getElementById('ammo-count');
     const ammoSubEl = document.getElementById('ammo-sub');
     const damageOverlay = document.getElementById('damage-overlay');
@@ -952,11 +1082,13 @@
 
     let audioCtx = null;
     let sfxBus = null;
+    let noiseBuffer = null;
     let rawFireArrayBuffer = null;
     let rawReloadArrayBuffer = null;
     let fireAudioBuffer = null;
     let reloadAudioBuffer = null;
     let activeReloadSource = null;
+    let activeSlideAudio = null;
     let decodeStarted = false;
 
     // Fetch raw WAV files immediately during loading screen
@@ -985,6 +1117,21 @@
       }
     }
 
+    function ensureNoiseBuffer() {
+      if (!audioCtx || noiseBuffer) return;
+      const len = Math.floor(audioCtx.sampleRate * 1.5);
+      const buf = audioCtx.createBuffer(1, len, audioCtx.sampleRate);
+      const data = buf.getChannelData(0);
+      let lastOut = 0;
+      for (let i = 0; i < len; i++) {
+        const white = Math.random() * 2 - 1;
+        // Blend crisp white grit + subtle pink warmth for realistic gravel/cloth textures
+        lastOut = (lastOut + 0.06 * white) / 1.06;
+        data[i] = white * 0.62 + lastOut * 1.35;
+      }
+      noiseBuffer = buf;
+    }
+
     function initAudio() {
       if (!audioCtx) {
         audioCtx = new (window.AudioContext || window.webkitAudioContext)();
@@ -996,6 +1143,7 @@
         compressor.release.setValueAtTime(0.15, audioCtx.currentTime);
         compressor.connect(audioCtx.destination);
         sfxBus = compressor;
+        ensureNoiseBuffer();
       }
       if (audioCtx.state === 'suspended') audioCtx.resume();
       decodeWeaponAudio();
@@ -1004,7 +1152,6 @@
     function playGunshot() {
       if (!audioCtx) return;
       if (fireAudioBuffer) {
-        // Lightweight AudioBufferSourceNode per shot => unlimited concurrent overlapping shots with zero stall
         const src = audioCtx.createBufferSource();
         src.buffer = fireAudioBuffer;
         src.playbackRate.value = 0.97 + Math.random() * 0.06;
@@ -1015,7 +1162,6 @@
         src.start(0);
         return;
       }
-      // Minimal procedural fallback only if buffer hasn't finished decoding yet
       const now = audioCtx.currentTime;
       const osc = audioCtx.createOscillator();
       const oscGain = audioCtx.createGain();
@@ -1046,6 +1192,182 @@
       osc.stop(now + 0.07);
     }
 
+    function playFootstepSound(isSprinting, isCrouching) {
+      if (!audioCtx) return;
+      ensureNoiseBuffer();
+      const now = audioCtx.currentTime;
+      const bus = sfxBus || audioCtx.destination;
+      const vol = isCrouching ? 0.09 : (isSprinting ? 0.28 : 0.17);
+
+      // 1. Gravel / dirt boot-sole scuff noise burst
+      if (noiseBuffer) {
+        const nSrc = audioCtx.createBufferSource();
+        nSrc.buffer = noiseBuffer;
+        nSrc.playbackRate.value = 0.88 + Math.random() * 0.24;
+        const bp = audioCtx.createBiquadFilter();
+        bp.type = 'bandpass';
+        bp.frequency.setValueAtTime(isCrouching ? 480 : (isSprinting ? 920 : 680), now);
+        bp.Q.setValueAtTime(1.15, now);
+
+        const nGain = audioCtx.createGain();
+        nGain.gain.setValueAtTime(0.001, now);
+        nGain.gain.linearRampToValueAtTime(vol * 0.85, now + 0.012);
+        nGain.gain.exponentialRampToValueAtTime(0.001, now + (isSprinting ? 0.105 : 0.085));
+
+        nSrc.connect(bp);
+        bp.connect(nGain);
+        nGain.connect(bus);
+        nSrc.start(now, Math.random() * 0.6, 0.14);
+      }
+
+      // 2. Low boot-heel earth thump
+      const thud = audioCtx.createOscillator();
+      const thudGain = audioCtx.createGain();
+      thud.type = 'triangle';
+      const startFreq = isCrouching ? 74 : (isSprinting ? 105 : 88);
+      thud.frequency.setValueAtTime(startFreq + Math.random() * 12, now);
+      thud.frequency.exponentialRampToValueAtTime(34, now + 0.065);
+      thudGain.gain.setValueAtTime(vol * 0.95, now);
+      thudGain.gain.exponentialRampToValueAtTime(0.001, now + 0.07);
+      thud.connect(thudGain);
+      thudGain.connect(bus);
+      thud.start(now);
+      thud.stop(now + 0.075);
+    }
+
+    function stopSlideSound() {
+      if (!activeSlideAudio || !audioCtx) return;
+      const { src, masterGain } = activeSlideAudio;
+      const now = audioCtx.currentTime;
+      try {
+        masterGain.gain.cancelScheduledValues(now);
+        masterGain.gain.setValueAtTime(masterGain.gain.value, now);
+        masterGain.gain.exponentialRampToValueAtTime(0.0005, now + 0.07);
+        src.stop(now + 0.08);
+      } catch (_) {}
+      activeSlideAudio = null;
+    }
+
+    function startSlideSound(duration = 1.85) {
+      if (!audioCtx) return;
+      stopSlideSound();
+      ensureNoiseBuffer();
+      if (!noiseBuffer) return;
+
+      const now = audioCtx.currentTime;
+      const bus = sfxBus || audioCtx.destination;
+
+      // Initial knee-pad earth drop thump
+      const dropOsc = audioCtx.createOscillator();
+      const dropGain = audioCtx.createGain();
+      dropOsc.type = 'sine';
+      dropOsc.frequency.setValueAtTime(118, now);
+      dropOsc.frequency.exponentialRampToValueAtTime(36, now + 0.14);
+      dropGain.gain.setValueAtTime(0.32, now);
+      dropGain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+      dropOsc.connect(dropGain);
+      dropGain.connect(bus);
+      dropOsc.start(now);
+      dropOsc.stop(now + 0.17);
+
+      // Sustained sliding gravel friction + tactical fabric rush
+      const src = audioCtx.createBufferSource();
+      src.buffer = noiseBuffer;
+      src.loop = true;
+
+      const bp = audioCtx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(1450, now);
+      bp.frequency.exponentialRampToValueAtTime(420, now + duration);
+      bp.Q.setValueAtTime(0.95, now);
+
+      const lp = audioCtx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.setValueAtTime(2200, now);
+      lp.frequency.exponentialRampToValueAtTime(700, now + duration);
+
+      const masterGain = audioCtx.createGain();
+      masterGain.gain.setValueAtTime(0.001, now);
+      masterGain.gain.linearRampToValueAtTime(0.38, now + 0.045);
+      masterGain.gain.setValueAtTime(0.32, now + 0.18);
+      masterGain.gain.exponentialRampToValueAtTime(0.008, now + duration);
+
+      src.connect(bp);
+      bp.connect(lp);
+      lp.connect(masterGain);
+      masterGain.connect(bus);
+      src.start(now);
+      src.stop(now + duration + 0.04);
+
+      const handle = { src, masterGain };
+      src.onended = () => { if (activeSlideAudio === handle) activeSlideAudio = null; };
+      activeSlideAudio = handle;
+    }
+
+    function playReloadFoley(cue) {
+      if (!audioCtx) return;
+      ensureNoiseBuffer();
+      const now = audioCtx.currentTime;
+      const bus = sfxBus || audioCtx.destination;
+
+      if (cue === 'eject') {
+        // Metallic mag-release latch click + polymer mag sliding free
+        const osc = audioCtx.createOscillator();
+        const g = audioCtx.createGain();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(640, now);
+        osc.frequency.exponentialRampToValueAtTime(220, now + 0.055);
+        g.gain.setValueAtTime(0.22, now);
+        g.gain.exponentialRampToValueAtTime(0.001, now + 0.06);
+        osc.connect(g); g.connect(bus);
+        osc.start(now); osc.stop(now + 0.065);
+        if (noiseBuffer) {
+          const n = audioCtx.createBufferSource();
+          n.buffer = noiseBuffer;
+          const f = audioCtx.createBiquadFilter();
+          f.type = 'bandpass'; f.frequency.setValueAtTime(1600, now); f.Q.value = 2.0;
+          const ng = audioCtx.createGain();
+          ng.gain.setValueAtTime(0.14, now); ng.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
+          n.connect(f); f.connect(ng); ng.connect(bus);
+          n.start(now, 0.1, 0.1);
+        }
+      } else if (cue === 'insert') {
+        // Heavy seated magazine slap + locking detent snap
+        const thump = audioCtx.createOscillator();
+        const tg = audioCtx.createGain();
+        thump.type = 'sine';
+        thump.frequency.setValueAtTime(185, now);
+        thump.frequency.exponentialRampToValueAtTime(52, now + 0.08);
+        tg.gain.setValueAtTime(0.32, now);
+        tg.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
+        thump.connect(tg); tg.connect(bus);
+        thump.start(now); thump.stop(now + 0.095);
+
+        const snap = audioCtx.createOscillator();
+        const sg = audioCtx.createGain();
+        snap.type = 'square';
+        snap.frequency.setValueAtTime(1150, now + 0.02);
+        snap.frequency.exponentialRampToValueAtTime(420, now + 0.06);
+        sg.gain.setValueAtTime(0.12, now + 0.02);
+        sg.gain.exponentialRampToValueAtTime(0.001, now + 0.065);
+        snap.connect(sg); sg.connect(bus);
+        snap.start(now + 0.02); snap.stop(now + 0.07);
+      } else if (cue === 'rack') {
+        // Crisp 2-stage bolt / pump pull & slam forward clack
+        [0, 0.085].forEach((offset, idx) => {
+          const o = audioCtx.createOscillator();
+          const og = audioCtx.createGain();
+          o.type = 'sawtooth';
+          o.frequency.setValueAtTime(idx === 0 ? 780 : 1220, now + offset);
+          o.frequency.exponentialRampToValueAtTime(idx === 0 ? 340 : 280, now + offset + 0.055);
+          og.gain.setValueAtTime(idx === 0 ? 0.12 : 0.18, now + offset);
+          og.gain.exponentialRampToValueAtTime(0.001, now + offset + 0.06);
+          o.connect(og); og.connect(bus);
+          o.start(now + offset); o.stop(now + offset + 0.065);
+        });
+      }
+    }
+
     function playReloadSound() {
       if (!audioCtx) return;
       if (activeReloadSource) {
@@ -1056,7 +1378,7 @@
         const src = audioCtx.createBufferSource();
         src.buffer = reloadAudioBuffer;
         const gain = audioCtx.createGain();
-        gain.gain.value = 0.92;
+        gain.gain.value = 0.72;
         src.connect(gain);
         gain.connect(sfxBus || audioCtx.destination);
         src.onended = () => { if (activeReloadSource === src) activeReloadSource = null; };
@@ -1064,19 +1386,7 @@
         src.start(0);
         return;
       }
-      const now = audioCtx.currentTime;
-      [0, 0.45].forEach((offset, idx) => {
-        const osc = audioCtx.createOscillator();
-        const gain = audioCtx.createGain();
-        osc.type = 'square';
-        osc.frequency.setValueAtTime(idx === 0 ? 300 : 540, now + offset);
-        gain.gain.setValueAtTime(0.1, now + offset);
-        gain.gain.exponentialRampToValueAtTime(0.001, now + offset + 0.06);
-        osc.connect(gain);
-        gain.connect(sfxBus || audioCtx.destination);
-        osc.start(now + offset);
-        osc.stop(now + offset + 0.07);
-      });
+      playReloadFoley('eject');
     }
 
     function playHurtSound() {
@@ -1261,7 +1571,11 @@
     const scene = new THREE.Scene();
 
     const EYE_HEIGHT = 1.7;
+    const EYE_CROUCH = 1.06;
+    const EYE_SLIDE = 0.86;
+    const SLIDE_DURATION = 1.85;
     const camera = new THREE.PerspectiveCamera(68, window.innerWidth / window.innerHeight, 0.06, 320);
+    camera.rotation.order = 'YXZ';
     camera.position.set(0, EYE_HEIGHT, 0);
 
     const controls = new PointerLockControls(camera, document.body);
@@ -1532,12 +1846,24 @@
     let ammo = maxAmmo;
     let isReloading = false;
     let reloadTimer = 0;
+    let reloadTotalDuration = 1.35;
+    let reloadFoleyMask = 0;
     let score = 0;
     let aliveCount = ZOMBIE_COUNT;
     let gameEnded = false;
 
     let velocityY = 0;
     let isGrounded = true;
+    let isCrouching = false;
+    let isSliding = false;
+    let slideTimer = 0;
+    let slideCooldown = 0;
+    let slideDustTimer = 0;
+    let slideTiltAmt = 0;
+    let currentEyeH = EYE_HEIGHT;
+    let stepAccum = 0;
+    const slideDir = new THREE.Vector3();
+
     let gunRecoil = 0;
     let isAiming = false;
     let aimAmount = 0;
@@ -1557,7 +1883,7 @@
         disposeObject3D(currentWeapon.gunGroup);
       }
 
-      currentWeapon = createWeaponRig(def.id, renderer, muzzleTex);
+      currentWeapon = createWeaponRig(def.id, renderer, muzzleTex, { includeHands: true });
       // Remove dynamic PointLight from outdoor gameplay rig so world shaders compile with 0 PointLights
       if (currentWeapon.muzzleLight) {
         currentWeapon.gunGroup.remove(currentWeapon.muzzleLight);
@@ -1570,6 +1896,7 @@
       ammo = maxAmmo;
       isReloading = false;
       reloadTimer = 0;
+      reloadFoleyMask = 0;
       muzzleTimer = 0;
       fireImpulse = 0;
       gunRecoil = 0;
@@ -1818,6 +2145,9 @@
       storeOpen = true;
       isAiming = false;
       isFiringHeld = false;
+      isSliding = false;
+      stopSlideSound();
+      camera.rotation.z = 0;
       if (controls.isLocked) controls.unlock();
       document.body.classList.add('store-open');
       blockerEl.classList.add('hidden');
@@ -1905,8 +2235,20 @@
     }, { passive: false });
 
     const keys = {};
+    const tmpFwd = new THREE.Vector3();
+    const tmpRight = new THREE.Vector3();
+    const tmpUp = new THREE.Vector3(0, 1, 0);
+    const tmpDustPos = new THREE.Vector3();
+
     window.addEventListener('keydown', (e) => {
       keys[e.code] = true;
+      if (!enteredHome) {
+        if (assetsReady && (e.code === 'Enter' || e.code === 'Space')) {
+          e.preventDefault();
+          enterGameHome();
+        }
+        return;
+      }
       if (e.code === 'KeyB' && loadingEl.classList.contains('hidden')) {
         initAudio();
         if (storeOpen) closeStore();
@@ -1919,6 +2261,50 @@
       }
       if (!controls.isLocked || gameEnded || storeOpen) return;
       if (e.code === 'KeyR' && !isReloading && ammo < maxAmmo) startReload();
+
+      // [Shift] while crouching stands straight into sprint
+      if ((e.code === 'ShiftLeft' || e.code === 'ShiftRight') && !e.repeat && isCrouching && !isSliding) {
+        isCrouching = false;
+      }
+
+      // [C] Crouch toggle / [Shift + C] Tactical 1.85s Sprint-Slide
+      if (e.code === 'KeyC' && !e.repeat) {
+        initAudio();
+        const holdingShift = keys['ShiftLeft'] || keys['ShiftRight'];
+        const hasMoveInput = keys['KeyW'] || keys['ArrowUp'] || keys['KeyS'] || keys['ArrowDown'] || keys['KeyA'] || keys['ArrowLeft'] || keys['KeyD'] || keys['ArrowRight'];
+        if (holdingShift && isGrounded && !isSliding && slideCooldown <= 0 && (hasMoveInput || !isCrouching)) {
+          camera.getWorldDirection(tmpFwd);
+          tmpFwd.y = 0;
+          if (tmpFwd.lengthSq() > 1e-6) tmpFwd.normalize();
+          else tmpFwd.set(0, 0, -1);
+          tmpRight.crossVectors(tmpFwd, tmpUp).normalize();
+
+          slideDir.set(0, 0, 0);
+          if (keys['KeyW'] || keys['ArrowUp']) slideDir.add(tmpFwd);
+          if (keys['KeyS'] || keys['ArrowDown']) slideDir.sub(tmpFwd);
+          if (keys['KeyD'] || keys['ArrowRight']) slideDir.add(tmpRight);
+          if (keys['KeyA'] || keys['ArrowLeft']) slideDir.sub(tmpRight);
+          if (slideDir.lengthSq() < 1e-6) slideDir.copy(tmpFwd);
+          else slideDir.normalize();
+
+          isSliding = true;
+          isCrouching = true;
+          slideTimer = SLIDE_DURATION;
+          slideCooldown = 0.25;
+          slideDustTimer = 0.05;
+          playFootstepSound(true, false);
+          startSlideSound(SLIDE_DURATION);
+          tmpDustPos.copy(controls.object.position);
+          tmpDustPos.y = getTerrainHeight(tmpDustPos.x, tmpDustPos.z) + 0.14;
+          spawnImpactDust(tmpDustPos, 4);
+        } else if (isSliding) {
+          isSliding = false;
+          stopSlideSound();
+          isCrouching = true;
+        } else {
+          isCrouching = !isCrouching;
+        }
+      }
     });
     window.addEventListener('keyup', (e) => { keys[e.code] = false; });
     window.addEventListener('contextmenu', (e) => e.preventDefault());
@@ -1926,8 +2312,12 @@
     function startReload() {
       isReloading = true;
       isAiming = false;
-      const fallbackDur = currentWeapon ? currentWeapon.def.reloadTime : 1.05;
-      reloadTimer = reloadAudioBuffer ? Math.min(1.4, Math.max(0.85, reloadAudioBuffer.duration)) : fallbackDur;
+      const baseDur = currentWeapon ? Math.max(1.25, currentWeapon.def.reloadTime * 1.18) : 1.35;
+      reloadTotalDuration = reloadAudioBuffer
+        ? Math.min(1.65, Math.max(baseDur, reloadAudioBuffer.duration))
+        : baseDur;
+      reloadTimer = reloadTotalDuration;
+      reloadFoleyMask = 0;
       ammoSubEl.textContent = 'RELOADING...';
       ammoSubEl.style.color = '#f6e05e';
       playReloadSound();
@@ -1958,6 +2348,9 @@
       gameEnded = true;
       isAiming = false;
       isFiringHeld = false;
+      isSliding = false;
+      stopSlideSound();
+      camera.rotation.z = 0;
       if (victory) {
         armoryState.coins += 1500;
         saveArmoryState();
@@ -2104,6 +2497,15 @@
       ammo = maxAmmo;
       isReloading = false;
       reloadTimer = 0;
+      reloadFoleyMask = 0;
+      isCrouching = false;
+      isSliding = false;
+      slideTimer = 0;
+      slideTiltAmt = 0;
+      currentEyeH = EYE_HEIGHT;
+      stepAccum = 0;
+      stopSlideSound();
+      camera.rotation.z = 0;
       score = 0;
       aliveCount = ZOMBIE_COUNT;
       gameEnded = false;
@@ -2133,6 +2535,9 @@
     controls.addEventListener('unlock', () => {
       isAiming = false;
       isFiringHeld = false;
+      isSliding = false;
+      stopSlideSound();
+      camera.rotation.z = 0;
       if (loadingEl.classList.contains('hidden') && !gameEnded && !storeOpen) {
         blockerTitle.textContent = 'PAUSED';
         blockerTitle.style.color = '#fff';
@@ -2140,11 +2545,43 @@
       }
     });
 
-    // Load 3 Blender-exported GLB zombie models + 4 FBX animation files
+    // Load 3 Blender-exported GLB zombie models + 4 animation files with live progress tracking
     const fbxLoader = new FBXLoader();
     const gltfLoader = new GLTFLoader();
+    const loadTasks = new Array(8).fill(0);
+    function updateAssetLoadBar(label) {
+      const sum = loadTasks.reduce((a, b) => a + b, 0);
+      const pct = 8 + (sum / loadTasks.length) * 80; // 8% -> 88% across background downloads
+      setLoadProgress(pct, label);
+    }
+    setLoadProgress(8, 'LOADING 3D ASSETS...');
+
     const loadFBX = (url) => new Promise((resolve, reject) => fbxLoader.load(url, resolve, undefined, reject));
-    const loadGLB = (url) => new Promise((resolve, reject) => gltfLoader.load(url, resolve, undefined, reject));
+    const loadGLB = (url, taskIdx) => new Promise((resolve, reject) => {
+      gltfLoader.load(
+        url,
+        (gltf) => {
+          if (taskIdx !== undefined) {
+            loadTasks[taskIdx] = 1;
+            updateAssetLoadBar('LOADING 3D ASSETS...');
+          }
+          resolve(gltf);
+        },
+        (xhr) => {
+          if (taskIdx !== undefined && xhr && xhr.lengthComputable && xhr.total > 0) {
+            loadTasks[taskIdx] = Math.min(0.98, xhr.loaded / xhr.total);
+            updateAssetLoadBar('LOADING 3D ASSETS...');
+          }
+        },
+        reject
+      );
+    });
+
+    const trackedAudioPromise = audioFetchPromise.then((res) => {
+      loadTasks[7] = 1;
+      updateAssetLoadBar('LOADING 3D ASSETS...');
+      return res;
+    });
 
     function normalizeBoneNames(object) {
       object.traverse((child) => {
@@ -2179,16 +2616,17 @@
     }
 
     Promise.all([
-      loadGLB('./zombie1.glb'),
-      loadGLB('./doozy.glb'),
-      loadGLB('./parasite.glb'),
-      loadGLB('./idle.glb'),
-      loadGLB('./fall.glb'),
-      loadGLB('./bite.glb'),
-      loadGLB('./trip.glb'),
-      audioFetchPromise
+      loadGLB('./zombie1.glb', 0),
+      loadGLB('./doozy.glb', 1),
+      loadGLB('./parasite.glb', 2),
+      loadGLB('./idle.glb', 3),
+      loadGLB('./fall.glb', 4),
+      loadGLB('./bite.glb', 5),
+      loadGLB('./trip.glb', 6),
+      trackedAudioPromise
     ])
       .then(([z1Gltf, doozyGltf, parasiteGltf, idleGltf, fallGltf, biteGltf, tripGltf]) => {
+        setLoadProgress(92, 'PREPARING ARSENAL & WORLD...');
         const defaultRunClip = z1Gltf.animations[0];
         const baseModels = [
           { model: z1Gltf.scene, runClip: defaultRunClip },
@@ -2233,12 +2671,18 @@
         spawnZombies();
         updateHUD();
 
+        setLoadProgress(97, 'COMPILING SHADERS...');
         // Pre-compile all WebGL shaders & upload GPU textures during loading screen (zero first-frame stutter)
         renderer.compile(scene, camera);
         renderer.render(scene, camera);
 
-        loadingEl.classList.add('hidden');
-        blockerEl.classList.remove('hidden');
+        setLoadProgress(100, 'READY');
+        window.setTimeout(() => {
+          splashProgressWrap.classList.add('hidden');
+          clickToEnterEl.classList.add('visible');
+          loadingEl.classList.add('ready');
+          assetsReady = true;
+        }, 180);
       })
       .catch((err) => {
         console.error(err);
@@ -2300,7 +2744,8 @@
       }
 
       const pellets = def.pellets || 1;
-      const spread = (def.spread || 0) * (isAiming ? 0.45 : 1.0);
+      const crouchFactor = (isCrouching && !isSliding) ? 0.68 : 1.0;
+      const spread = (def.spread || 0) * (isAiming ? 0.45 : 1.0) * crouchFactor;
       const pelletCoord = new THREE.Vector2();
       let anyHit = false;
       let anyCrit = false;
@@ -2552,25 +2997,41 @@
       }
 
       if (fireCooldown > 0) fireCooldown -= delta;
+      if (slideCooldown > 0) slideCooldown -= delta;
       if (isFiringHeld && fireCooldown <= 0 && controls.isLocked && !gameEnded && !isReloading) {
         tryShoot();
       }
 
+      let reloadProgress = 0;
       if (isReloading && currentWeapon) {
         reloadTimer -= delta;
-        currentWeapon.gunGroup.rotation.x = -0.5;
+        reloadProgress = THREE.MathUtils.clamp(1.0 - reloadTimer / reloadTotalDuration, 0.0, 1.0);
+        if ((reloadFoleyMask & 1) === 0 && reloadProgress >= 0.17) {
+          reloadFoleyMask |= 1;
+          playReloadFoley('eject');
+        }
+        if ((reloadFoleyMask & 2) === 0 && reloadProgress >= 0.54) {
+          reloadFoleyMask |= 2;
+          playReloadFoley('insert');
+        }
+        if ((reloadFoleyMask & 4) === 0 && reloadProgress >= 0.70) {
+          reloadFoleyMask |= 4;
+          playReloadFoley('rack');
+        }
         if (reloadTimer <= 0) {
           isReloading = false;
+          reloadProgress = 0;
           ammo = maxAmmo;
           ammoSubEl.textContent = 'PRESS [R] TO RELOAD';
           ammoSubEl.style.color = '#9fb3c8';
-          currentWeapon.gunGroup.rotation.x = 0;
+          currentWeapon.gunGroup.rotation.set(0, 0, 0);
           updateHUD();
         }
       }
 
       let isMoving = false;
-      const isSprinting = keys['ShiftLeft'] || keys['ShiftRight'];
+      const isSprinting = (keys['ShiftLeft'] || keys['ShiftRight']) && !isCrouching;
+      let slideFovBoost = 0;
 
       if (controls.isLocked && !gameEnded) {
         camera.getWorldDirection(forwardVec);
@@ -2578,28 +3039,75 @@
         forwardVec.normalize();
         rightVec.crossVectors(forwardVec, upAxis).normalize();
 
-        moveVec.set(0, 0, 0);
-        if (keys['KeyW'] || keys['ArrowUp']) moveVec.add(forwardVec);
-        if (keys['KeyS'] || keys['ArrowDown']) moveVec.sub(forwardVec);
-        if (keys['KeyD'] || keys['ArrowRight']) moveVec.add(rightVec);
-        if (keys['KeyA'] || keys['ArrowLeft']) moveVec.sub(rightVec);
+        if (isSliding) {
+          slideTimer -= delta;
+          const sp = THREE.MathUtils.clamp(1.0 - slideTimer / SLIDE_DURATION, 0.0, 1.0);
+          // Smooth high-speed tactical slide deceleration curve (11.6 -> 4.2 m/s) over ~1.85s
+          const slideSpeed = 11.6 * (1.0 - 0.64 * Math.pow(sp, 1.25));
+          slideFovBoost = Math.sin(sp * Math.PI) * 5.8 + (1.0 - sp) * 2.2;
 
-        if (moveVec.lengthSq() > 0) {
-          isMoving = true;
-          moveVec.normalize();
-          const speed = isSprinting ? 9.5 : 5.2;
-          controls.object.position.x += moveVec.x * speed * delta;
-          controls.object.position.z += moveVec.z * speed * delta;
+          let strafe = 0;
+          if (keys['KeyD'] || keys['ArrowRight']) strafe += 1;
+          if (keys['KeyA'] || keys['ArrowLeft']) strafe -= 1;
+
+          controls.object.position.x += (slideDir.x * slideSpeed + rightVec.x * strafe * 2.1) * delta;
+          controls.object.position.z += (slideDir.z * slideSpeed + rightVec.z * strafe * 2.1) * delta;
           world.resolveWorldCollision(controls.object.position, 0.5);
+          isMoving = true;
+
+          slideDustTimer -= delta;
+          if (slideDustTimer <= 0 && isGrounded) {
+            slideDustTimer = 0.14;
+            tmpDustPos.copy(controls.object.position);
+            tmpDustPos.y = getTerrainHeight(tmpDustPos.x, tmpDustPos.z) + 0.12;
+            spawnImpactDust(tmpDustPos, 2);
+          }
+
+          if (slideTimer <= 0) {
+            isSliding = false;
+            stopSlideSound();
+            // Stay crouched after slide unless player is actively holding Shift to transition back into sprint
+            isCrouching = !(keys['ShiftLeft'] || keys['ShiftRight']);
+          }
+        } else {
+          moveVec.set(0, 0, 0);
+          if (keys['KeyW'] || keys['ArrowUp']) moveVec.add(forwardVec);
+          if (keys['KeyS'] || keys['ArrowDown']) moveVec.sub(forwardVec);
+          if (keys['KeyD'] || keys['ArrowRight']) moveVec.add(rightVec);
+          if (keys['KeyA'] || keys['ArrowLeft']) moveVec.sub(rightVec);
+
+          if (moveVec.lengthSq() > 0) {
+            isMoving = true;
+            moveVec.normalize();
+            const speed = isSprinting ? 9.5 : (isCrouching ? 2.95 : 5.2);
+            controls.object.position.x += moveVec.x * speed * delta;
+            controls.object.position.z += moveVec.z * speed * delta;
+            world.resolveWorldCollision(controls.object.position, 0.5);
+          }
         }
 
         if (keys['Space'] && isGrounded) {
-          velocityY = 7.5;
+          if (isSliding) {
+            isSliding = false;
+            stopSlideSound();
+            isCrouching = false;
+            velocityY = 7.7;
+          } else {
+            isCrouching = false;
+            velocityY = 7.5;
+          }
           isGrounded = false;
+          playFootstepSound(isSprinting, false);
         }
       }
 
-      const groundEyeY = getTerrainHeight(controls.object.position.x, controls.object.position.z) + EYE_HEIGHT;
+      if (stanceBadgeEl) {
+        stanceBadgeEl.textContent = isSliding ? 'SLIDING' : (isCrouching ? 'CROUCH' : '');
+      }
+
+      const targetEyeH = isSliding ? EYE_SLIDE : (isCrouching ? EYE_CROUCH : EYE_HEIGHT);
+      currentEyeH = THREE.MathUtils.damp(currentEyeH, targetEyeH, isSliding ? 16 : 12, delta);
+      const groundEyeY = getTerrainHeight(controls.object.position.x, controls.object.position.z) + currentEyeH;
       if (!isGrounded) {
         velocityY -= 20 * delta;
         controls.object.position.y += velocityY * delta;
@@ -2607,17 +3115,33 @@
           controls.object.position.y = groundEyeY;
           velocityY = 0;
           isGrounded = true;
+          playFootstepSound(isSprinting, isCrouching);
         }
       } else {
         controls.object.position.y = THREE.MathUtils.lerp(controls.object.position.y, groundEyeY, Math.min(1, 18 * delta));
       }
 
-      // Right-Click Scope (ADS) Smooth View Zoom + Dynamic Weapon Animation
+      // Synchronized procedural footsteps matching walk / sprint / crouch stride cadence
+      if (isMoving && isGrounded && !isSliding && controls.isLocked && !gameEnded) {
+        const stepRate = isSprinting ? 2.95 : (isCrouching ? 1.45 : 2.05);
+        stepAccum += delta * stepRate;
+        if (stepAccum >= 1.0) {
+          stepAccum -= 1.0;
+          playFootstepSound(isSprinting, isCrouching);
+        }
+      } else if (!isMoving) {
+        stepAccum = 0.65; // triggers crisp initial step shortly after movement starts
+      }
+
+      // Right-Click Scope (ADS) Smooth View Zoom + Dynamic Slide FOV & Camera Cant
       const adsFov = currentWeapon ? currentWeapon.def.adsFov : 42;
       const aimTarget = (isAiming && !isReloading && controls.isLocked && !gameEnded) ? 1 : 0;
       aimAmount = THREE.MathUtils.damp(aimAmount, aimTarget, 14, delta);
 
-      const targetFov = THREE.MathUtils.lerp(HIP_FOV, adsFov, aimAmount);
+      slideTiltAmt = THREE.MathUtils.damp(slideTiltAmt, isSliding ? 1.0 : 0.0, 11, delta);
+      camera.rotation.z = slideTiltAmt * -0.055;
+
+      const targetFov = THREE.MathUtils.lerp(HIP_FOV + slideFovBoost, adsFov, aimAmount);
       if (Math.abs(camera.fov - targetFov) > 0.01) {
         camera.fov = targetFov;
         camera.updateProjectionMatrix();
@@ -2628,21 +3152,39 @@
       gunRecoil = THREE.MathUtils.damp(gunRecoil, 0, 16, delta);
       fireImpulse = THREE.MathUtils.damp(fireImpulse, 0, 14, delta);
 
-      bobTimer += delta * (isMoving && isGrounded ? (isSprinting ? 13 : 8) : 1.4);
-      const bobScale = THREE.MathUtils.lerp(1.0, 0.16, aimAmount);
-      const bobX = Math.cos(bobTimer) * (isMoving ? 0.01 : 0.0018) * bobScale;
-      const bobY = Math.abs(Math.sin(bobTimer)) * (isMoving ? 0.01 : 0.0018) * bobScale;
+      const bobRate = (isMoving && isGrounded && !isSliding) ? (isSprinting ? 13 : (isCrouching ? 5.6 : 8)) : 1.4;
+      bobTimer += delta * bobRate;
+      const bobScale = THREE.MathUtils.lerp(1.0, 0.16, aimAmount) * (isSliding ? 0.25 : 1.0);
+      const bobAmp = isMoving ? (isCrouching ? 0.0065 : 0.01) : 0.0018;
+      const bobX = Math.cos(bobTimer) * bobAmp * bobScale;
+      const bobY = Math.abs(Math.sin(bobTimer)) * bobAmp * bobScale;
 
       if (currentWeapon) {
+        const handRes = currentWeapon.animate(elapsedTime, delta, fireImpulse, renderer.domElement.height * 0.5 || 450, reloadProgress);
+        const tiltIn = (isReloading && handRes) ? (handRes.tiltIn || 0) : 0;
+        const rackAmt = (isReloading && handRes) ? (handRes.rackAmount || 0) : 0;
+        const insertBump = (isReloading && handRes) ? (handRes.insertBump || 0) : 0;
+
+        const slideWeaponCant = slideTiltAmt * (1.0 - aimAmount);
         currentWeapon.gunGroup.position.set(
-          THREE.MathUtils.lerp(gunBasePos.x, gunAdsPos.x, aimAmount) + bobX,
-          THREE.MathUtils.lerp(gunBasePos.y, gunAdsPos.y, aimAmount) - bobY,
-          THREE.MathUtils.lerp(gunBasePos.z, gunAdsPos.z, aimAmount) + gunRecoil
+          THREE.MathUtils.lerp(gunBasePos.x, gunAdsPos.x, aimAmount) + bobX - slideWeaponCant * 0.032 - tiltIn * 0.018,
+          THREE.MathUtils.lerp(gunBasePos.y, gunAdsPos.y, aimAmount) - bobY - slideWeaponCant * 0.024 - tiltIn * 0.025 + insertBump * 0.020,
+          THREE.MathUtils.lerp(gunBasePos.z, gunAdsPos.z, aimAmount) + gunRecoil + rackAmt * 0.028
         );
-        if (!isReloading) {
-          currentWeapon.gunGroup.rotation.x = gunRecoil * THREE.MathUtils.lerp(2.1, 0.45, aimAmount);
+        if (isReloading) {
+          currentWeapon.gunGroup.rotation.set(
+            -tiltIn * 0.14 - rackAmt * 0.14 + insertBump * 0.12,
+            tiltIn * 0.24,
+            tiltIn * 0.36 + slideWeaponCant * 0.28
+          );
+        } else {
+          const recoilPitch = gunRecoil * THREE.MathUtils.lerp(2.1, 0.45, aimAmount);
+          currentWeapon.gunGroup.rotation.set(
+            recoilPitch - slideWeaponCant * 0.06,
+            slideWeaponCant * 0.08,
+            slideWeaponCant * 0.38
+          );
         }
-        currentWeapon.animate(elapsedTime, delta, fireImpulse, renderer.domElement.height * 0.5 || 450);
       }
 
       if (muzzleTimer > 0) {

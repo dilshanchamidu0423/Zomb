@@ -1,0 +1,508 @@
+﻿{
+    "props":  [
+                  {
+                      "path":  "./library/props/3_English_Oak/3_english_oak_set_quercus_robur_updated.glb",
+                      "category":  "3_English_Oak",
+                      "name":  "3_english_oak_set_quercus_robur_updated",
+                      "sizeKB":  626.7
+                  },
+                  {
+                      "path":  "./library/props/Boss_Fight_Arena_PVP_Arena/boss_fight_arenapvp_arena.glb",
+                      "category":  "Boss_Fight_Arena_PVP_Arena",
+                      "name":  "boss_fight_arenapvp_arena",
+                      "sizeKB":  5727.4
+                  },
+                  {
+                      "path":  "./library/props/China_lantern/ChinaLamp.glb",
+                      "category":  "China_lantern",
+                      "name":  "ChinaLamp",
+                      "sizeKB":  43.8
+                  },
+                  {
+                      "path":  "./library/props/Clovers/clovers_plants_foliage.glb",
+                      "category":  "Clovers",
+                      "name":  "clovers_plants_foliage",
+                      "sizeKB":  850.9
+                  },
+                  {
+                      "path":  "./library/props/Fall_Grijze_Populier_Tree_2K/fall_grijze_populier_tree_2k.glb",
+                      "category":  "Fall_Grijze_Populier_Tree_2K",
+                      "name":  "fall_grijze_populier_tree_2k",
+                      "sizeKB":  503.8
+                  },
+                  {
+                      "path":  "./library/props/FantasyAssets/fantasyassets_vol3_trees_and_bushes_1.glb",
+                      "category":  "FantasyAssets",
+                      "name":  "fantasyassets_vol3_trees_and_bushes_1",
+                      "sizeKB":  726.7
+                  },
+                  {
+                      "path":  "./library/props/FantasyAssets/fantasyassets_vol3_trees_and_bushes_2.glb",
+                      "category":  "FantasyAssets",
+                      "name":  "fantasyassets_vol3_trees_and_bushes_2",
+                      "sizeKB":  745.3
+                  },
+                  {
+                      "path":  "./library/props/FantasyAssets/fantasyassets_vol3_trees_and_bushes_3.glb",
+                      "category":  "FantasyAssets",
+                      "name":  "fantasyassets_vol3_trees_and_bushes_3",
+                      "sizeKB":  718.1
+                  },
+                  {
+                      "path":  "./library/props/FantasyAssets/fantasyassets_vol3_trees_and_bushes_4.glb",
+                      "category":  "FantasyAssets",
+                      "name":  "fantasyassets_vol3_trees_and_bushes_4",
+                      "sizeKB":  475.2
+                  },
+                  {
+                      "path":  "./library/props/FantasyAssets/fantasyassets_vol3_trees_and_bushes_5.glb",
+                      "category":  "FantasyAssets",
+                      "name":  "fantasyassets_vol3_trees_and_bushes_5",
+                      "sizeKB":  401
+                  },
+                  {
+                      "path":  "./library/props/FantasyAssets/fantasyassets_vol3_trees_and_bushes_6.glb",
+                      "category":  "FantasyAssets",
+                      "name":  "fantasyassets_vol3_trees_and_bushes_6",
+                      "sizeKB":  400.6
+                  },
+                  {
+                      "path":  "./library/props/Grass_Vegitation_Mix/grass_vegitation_mix.glb",
+                      "category":  "Grass_Vegitation_Mix",
+                      "name":  "grass_vegitation_mix",
+                      "sizeKB":  2974.7
+                  },
+                  {
+                      "path":  "./library/props/Grassland_African_Tree_Log_Wood_Medium_03/grassland_african_tree_log_wood_medium_03_wkfpfaz_low.glb",
+                      "category":  "Grassland_African_Tree_Log_Wood_Medium_03",
+                      "name":  "grassland_african_tree_log_wood_medium_03_wkfpfaz_low",
+                      "sizeKB":  769.7
+                  },
+                  {
+                      "path":  "./library/props/Low/low_poly_sci_fi_spaceship.glb",
+                      "category":  "Low",
+                      "name":  "low_poly_sci_fi_spaceship",
+                      "sizeKB":  96.6
+                  },
+                  {
+                      "path":  "./library/props/Low_poly_trees__flowers_and_grass/low_poly_trees_flowers_and_grass_1.glb",
+                      "category":  "Low_poly_trees__flowers_and_grass",
+                      "name":  "low_poly_trees_flowers_and_grass_1",
+                      "sizeKB":  118.4
+                  },
+                  {
+                      "path":  "./library/props/Low_poly_trees__flowers_and_grass/low_poly_trees_flowers_and_grass_2.glb",
+                      "category":  "Low_poly_trees__flowers_and_grass",
+                      "name":  "low_poly_trees_flowers_and_grass_2",
+                      "sizeKB":  118.8
+                  },
+                  {
+                      "path":  "./library/props/Low_poly_trees__flowers_and_grass/low_poly_trees_flowers_and_grass_3.glb",
+                      "category":  "Low_poly_trees__flowers_and_grass",
+                      "name":  "low_poly_trees_flowers_and_grass_3",
+                      "sizeKB":  98.9
+                  },
+                  {
+                      "path":  "./library/props/Low_poly_trees__flowers_and_grass/low_poly_trees_flowers_and_grass_4.glb",
+                      "category":  "Low_poly_trees__flowers_and_grass",
+                      "name":  "low_poly_trees_flowers_and_grass_4",
+                      "sizeKB":  359.8
+                  },
+                  {
+                      "path":  "./library/props/Low_poly_trees__flowers_and_grass/low_poly_trees_flowers_and_grass_5.glb",
+                      "category":  "Low_poly_trees__flowers_and_grass",
+                      "name":  "low_poly_trees_flowers_and_grass_5",
+                      "sizeKB":  389.7
+                  },
+                  {
+                      "path":  "./library/props/Low_poly_trees__flowers_and_grass/low_poly_trees_flowers_and_grass_6.glb",
+                      "category":  "Low_poly_trees__flowers_and_grass",
+                      "name":  "low_poly_trees_flowers_and_grass_6",
+                      "sizeKB":  112.3
+                  },
+                  {
+                      "path":  "./library/props/Low_poly_trees__flowers_and_grass/low_poly_trees_flowers_and_grass_7.glb",
+                      "category":  "Low_poly_trees__flowers_and_grass",
+                      "name":  "low_poly_trees_flowers_and_grass_7",
+                      "sizeKB":  1959.2
+                  },
+                  {
+                      "path":  "./library/props/Low_poly_trees__flowers_and_grass/low_poly_trees_flowers_and_grass_optimized_1.glb",
+                      "category":  "Low_poly_trees__flowers_and_grass",
+                      "name":  "low_poly_trees_flowers_and_grass_optimized_1",
+                      "sizeKB":  55.5
+                  },
+                  {
+                      "path":  "./library/props/Low_poly_trees__flowers_and_grass/low_poly_trees_flowers_and_grass_optimized_2.glb",
+                      "category":  "Low_poly_trees__flowers_and_grass",
+                      "name":  "low_poly_trees_flowers_and_grass_optimized_2",
+                      "sizeKB":  54.8
+                  },
+                  {
+                      "path":  "./library/props/Low_poly_trees__flowers_and_grass/low_poly_trees_flowers_and_grass_optimized_3.glb",
+                      "category":  "Low_poly_trees__flowers_and_grass",
+                      "name":  "low_poly_trees_flowers_and_grass_optimized_3",
+                      "sizeKB":  272.2
+                  },
+                  {
+                      "path":  "./library/props/Low_poly_trees__flowers_and_grass/low_poly_trees_flowers_and_grass_optimized_4.glb",
+                      "category":  "Low_poly_trees__flowers_and_grass",
+                      "name":  "low_poly_trees_flowers_and_grass_optimized_4",
+                      "sizeKB":  172.5
+                  },
+                  {
+                      "path":  "./library/props/Low_poly_trees__flowers_and_grass/low_poly_trees_flowers_and_grass_optimized_5.glb",
+                      "category":  "Low_poly_trees__flowers_and_grass",
+                      "name":  "low_poly_trees_flowers_and_grass_optimized_5",
+                      "sizeKB":  123
+                  },
+                  {
+                      "path":  "./library/props/Low_poly_trees__flowers_and_grass/low_poly_trees_flowers_and_grass_optimized_6.glb",
+                      "category":  "Low_poly_trees__flowers_and_grass",
+                      "name":  "low_poly_trees_flowers_and_grass_optimized_6",
+                      "sizeKB":  788.6
+                  },
+                  {
+                      "path":  "./library/props/Low_poly_trees__flowers_and_grass/low_poly_trees_flowers_and_grass_web_1.glb",
+                      "category":  "Low_poly_trees__flowers_and_grass",
+                      "name":  "low_poly_trees_flowers_and_grass_web_1",
+                      "sizeKB":  23.2
+                  },
+                  {
+                      "path":  "./library/props/Low_poly_trees__flowers_and_grass/low_poly_trees_flowers_and_grass_web_2.glb",
+                      "category":  "Low_poly_trees__flowers_and_grass",
+                      "name":  "low_poly_trees_flowers_and_grass_web_2",
+                      "sizeKB":  23
+                  },
+                  {
+                      "path":  "./library/props/Low_poly_trees__flowers_and_grass/low_poly_trees_flowers_and_grass_web_3.glb",
+                      "category":  "Low_poly_trees__flowers_and_grass",
+                      "name":  "low_poly_trees_flowers_and_grass_web_3",
+                      "sizeKB":  128
+                  },
+                  {
+                      "path":  "./library/props/Low_poly_trees__flowers_and_grass/low_poly_trees_flowers_and_grass_web_4.glb",
+                      "category":  "Low_poly_trees__flowers_and_grass",
+                      "name":  "low_poly_trees_flowers_and_grass_web_4",
+                      "sizeKB":  58.8
+                  },
+                  {
+                      "path":  "./library/props/Low_poly_trees__flowers_and_grass/low_poly_trees_flowers_and_grass_web_5.glb",
+                      "category":  "Low_poly_trees__flowers_and_grass",
+                      "name":  "low_poly_trees_flowers_and_grass_web_5",
+                      "sizeKB":  49
+                  },
+                  {
+                      "path":  "./library/props/Low_poly_trees__flowers_and_grass/low_poly_trees_flowers_and_grass_web_6.glb",
+                      "category":  "Low_poly_trees__flowers_and_grass",
+                      "name":  "low_poly_trees_flowers_and_grass_web_6",
+                      "sizeKB":  303.1
+                  },
+                  {
+                      "path":  "./library/props/Low_Poly_Trees_Free/low_poly_trees_free_1.glb",
+                      "category":  "Low_Poly_Trees_Free",
+                      "name":  "low_poly_trees_free_1",
+                      "sizeKB":  656.3
+                  },
+                  {
+                      "path":  "./library/props/Low_Poly_Trees_Free/low_poly_trees_free_2.glb",
+                      "category":  "Low_Poly_Trees_Free",
+                      "name":  "low_poly_trees_free_2",
+                      "sizeKB":  657.5
+                  },
+                  {
+                      "path":  "./library/props/Low_Poly_Trees_Free/low_poly_trees_free_3.glb",
+                      "category":  "Low_Poly_Trees_Free",
+                      "name":  "low_poly_trees_free_3",
+                      "sizeKB":  657
+                  },
+                  {
+                      "path":  "./library/props/Lowpoly_Scan_Trees_Pack_Part_2__Pine_w__Graffiti/lowpoly_scan_trees_pack_part_2_pine_w_graffiti.glb",
+                      "category":  "Lowpoly_Scan_Trees_Pack_Part_2__Pine_w__Graffiti",
+                      "name":  "lowpoly_scan_trees_pack_part_2_pine_w_graffiti",
+                      "sizeKB":  1948.4
+                  },
+                  {
+                      "path":  "./library/props/Old_Tree_Branch/old_tree_branch_wdyheh3bw_mid.glb",
+                      "category":  "Old_Tree_Branch",
+                      "name":  "old_tree_branch_wdyheh3bw_mid",
+                      "sizeKB":  509.3
+                  },
+                  {
+                      "path":  "./library/props/Purple_Heart_Plant/Purple_Heart_Plant_sdAur_Mid_sdAur_VarA_LOD0.glb",
+                      "category":  "Purple_Heart_Plant",
+                      "name":  "Purple_Heart_Plant_sdAur_Mid_sdAur_VarA_LOD0",
+                      "sizeKB":  3.2
+                  },
+                  {
+                      "path":  "./library/props/Purple_Heart_Plant/Purple_Heart_Plant_sdAur_Mid_sdAur_VarB_LOD0.glb",
+                      "category":  "Purple_Heart_Plant",
+                      "name":  "Purple_Heart_Plant_sdAur_Mid_sdAur_VarB_LOD0",
+                      "sizeKB":  3.5
+                  },
+                  {
+                      "path":  "./library/props/Purple_Heart_Plant/Purple_Heart_Plant_sdAur_Mid_sdAur_VarC_LOD0.glb",
+                      "category":  "Purple_Heart_Plant",
+                      "name":  "Purple_Heart_Plant_sdAur_Mid_sdAur_VarC_LOD0",
+                      "sizeKB":  3.1
+                  },
+                  {
+                      "path":  "./library/props/Purple_Heart_Plant/Purple_Heart_Plant_sdAur_Mid_sdAur_VarD_LOD0.glb",
+                      "category":  "Purple_Heart_Plant",
+                      "name":  "Purple_Heart_Plant_sdAur_Mid_sdAur_VarD_LOD0",
+                      "sizeKB":  2.5
+                  },
+                  {
+                      "path":  "./library/props/Purple_Heart_Plant/Purple_Heart_Plant_sdAur_Mid_sdAur_VarE_LOD0.glb",
+                      "category":  "Purple_Heart_Plant",
+                      "name":  "Purple_Heart_Plant_sdAur_Mid_sdAur_VarE_LOD0",
+                      "sizeKB":  2.3
+                  },
+                  {
+                      "path":  "./library/props/Purple_Heart_Plant/Purple_Heart_Plant_sdAur_Mid_sdAur_VarF_LOD0.glb",
+                      "category":  "Purple_Heart_Plant",
+                      "name":  "Purple_Heart_Plant_sdAur_Mid_sdAur_VarF_LOD0",
+                      "sizeKB":  2.1
+                  },
+                  {
+                      "path":  "./library/props/Purple_Heart_Plant/Purple_Heart_Plant_sdAur_Mid_sdAur_VarG_LOD0.glb",
+                      "category":  "Purple_Heart_Plant",
+                      "name":  "Purple_Heart_Plant_sdAur_Mid_sdAur_VarG_LOD0",
+                      "sizeKB":  2.3
+                  },
+                  {
+                      "path":  "./library/props/Realistic_Grass_Pack_For_Games_Free/realistic_grass_pack_for_games_free_1.glb",
+                      "category":  "Realistic_Grass_Pack_For_Games_Free",
+                      "name":  "realistic_grass_pack_for_games_free_1",
+                      "sizeKB":  113.1
+                  },
+                  {
+                      "path":  "./library/props/Realistic_Grass_Pack_For_Games_Free/realistic_grass_pack_for_games_free_2.glb",
+                      "category":  "Realistic_Grass_Pack_For_Games_Free",
+                      "name":  "realistic_grass_pack_for_games_free_2",
+                      "sizeKB":  49.4
+                  },
+                  {
+                      "path":  "./library/props/Realistic_Grass_Pack_For_Games_Free/realistic_grass_pack_for_games_free_3.glb",
+                      "category":  "Realistic_Grass_Pack_For_Games_Free",
+                      "name":  "realistic_grass_pack_for_games_free_3",
+                      "sizeKB":  43.1
+                  },
+                  {
+                      "path":  "./library/props/Realistic_Grass_Pack_For_Games_Free/realistic_grass_pack_for_games_free_4.glb",
+                      "category":  "Realistic_Grass_Pack_For_Games_Free",
+                      "name":  "realistic_grass_pack_for_games_free_4",
+                      "sizeKB":  93.6
+                  },
+                  {
+                      "path":  "./library/props/Realistic_Grass_Pack_For_Games_Free/realistic_grass_pack_for_games_free_5.glb",
+                      "category":  "Realistic_Grass_Pack_For_Games_Free",
+                      "name":  "realistic_grass_pack_for_games_free_5",
+                      "sizeKB":  94.6
+                  },
+                  {
+                      "path":  "./library/props/Realistic_Grass_Pack_For_Games_Free/realistic_grass_pack_for_games_free_6.glb",
+                      "category":  "Realistic_Grass_Pack_For_Games_Free",
+                      "name":  "realistic_grass_pack_for_games_free_6",
+                      "sizeKB":  153.6
+                  },
+                  {
+                      "path":  "./library/props/Realistic_Grass_Pack_For_Games_Free/realistic_grass_pack_for_games_free_7.glb",
+                      "category":  "Realistic_Grass_Pack_For_Games_Free",
+                      "name":  "realistic_grass_pack_for_games_free_7",
+                      "sizeKB":  77.3
+                  },
+                  {
+                      "path":  "./library/props/Realistic_Grass_Pack_For_Games_Free/realistic_grass_pack_for_games_free_8.glb",
+                      "category":  "Realistic_Grass_Pack_For_Games_Free",
+                      "name":  "realistic_grass_pack_for_games_free_8",
+                      "sizeKB":  153.6
+                  },
+                  {
+                      "path":  "./library/props/Realistic_Grass_Pack_For_Games_Free/realistic_grass_pack_for_games_free_9.glb",
+                      "category":  "Realistic_Grass_Pack_For_Games_Free",
+                      "name":  "realistic_grass_pack_for_games_free_9",
+                      "sizeKB":  77.7
+                  },
+                  {
+                      "path":  "./library/props/RTS_Undead_House_Lv2/rts_undead_house_lv2_proto_series.glb",
+                      "category":  "RTS_Undead_House_Lv2",
+                      "name":  "rts_undead_house_lv2_proto_series",
+                      "sizeKB":  162.2
+                  },
+                  {
+                      "path":  "./library/props/STATUE_OF_BUDDHA/theappxr_Statua_Budda_NODRACO_standard.glb",
+                      "category":  "STATUE_OF_BUDDHA",
+                      "name":  "theappxr_Statua_Budda_NODRACO_standard",
+                      "sizeKB":  745.7
+                  },
+                  {
+                      "path":  "./library/props/Stylized_Low_Poly_Ancient_Temple___Game_Ready_with_LODs/temple.glb",
+                      "category":  "Stylized_Low_Poly_Ancient_Temple___Game_Ready_with_LODs",
+                      "name":  "temple",
+                      "sizeKB":  143.2
+                  },
+                  {
+                      "path":  "./library/props/Tree/pine_tree.glb",
+                      "category":  "Tree",
+                      "name":  "pine_tree",
+                      "sizeKB":  2035.8
+                  },
+                  {
+                      "path":  "./library/props/Tree_Stump/tree_stump.glb",
+                      "category":  "Tree_Stump",
+                      "name":  "tree_stump",
+                      "sizeKB":  363.3
+                  },
+                  {
+                      "path":  "./library/props/Trees__4/japanese_maple_tree.glb",
+                      "category":  "Trees__4",
+                      "name":  "japanese_maple_tree",
+                      "sizeKB":  1658.9
+                  }
+              ],
+    "characters":  [
+                       {
+                           "path":  "./library/characters/Ch03_nonPBR.glb",
+                           "sizeKB":  1172.9,
+                           "name":  "Ch03_nonPBR"
+                       },
+                       {
+                           "path":  "./library/characters/Ch06_nonPBR.glb",
+                           "sizeKB":  2232.7,
+                           "name":  "Ch06_nonPBR"
+                       },
+                       {
+                           "path":  "./library/characters/Ch48_nonPBR.glb",
+                           "sizeKB":  5662,
+                           "name":  "Ch48_nonPBR"
+                       },
+                       {
+                           "path":  "./library/characters/doozy.glb",
+                           "sizeKB":  1874,
+                           "name":  "doozy"
+                       },
+                       {
+                           "path":  "./library/characters/Mremireh O Desbiens.glb",
+                           "sizeKB":  531.9,
+                           "name":  "Mremireh O Desbiens"
+                       },
+                       {
+                           "path":  "./library/characters/parasite.glb",
+                           "sizeKB":  852,
+                           "name":  "parasite"
+                       },
+                       {
+                           "path":  "./library/characters/Pumpkinhulk L Shaw.glb",
+                           "sizeKB":  737.7,
+                           "name":  "Pumpkinhulk L Shaw"
+                       },
+                       {
+                           "path":  "./library/characters/Vampire A Lusth.glb",
+                           "sizeKB":  987.5,
+                           "name":  "Vampire A Lusth"
+                       },
+                       {
+                           "path":  "./library/characters/zombie1.glb",
+                           "sizeKB":  2070.3,
+                           "name":  "zombie1"
+                       }
+                   ],
+    "animations":  [
+                       {
+                           "path":  "./library/animations/bite.glb",
+                           "sizeKB":  169.7,
+                           "name":  "bite"
+                       },
+                       {
+                           "path":  "./library/animations/Dancing Twerk.glb",
+                           "sizeKB":  476.8,
+                           "name":  "Dancing Twerk"
+                       },
+                       {
+                           "path":  "./library/animations/Drunk Walk.glb",
+                           "sizeKB":  173.1,
+                           "name":  "Drunk Walk"
+                       },
+                       {
+                           "path":  "./library/animations/Fall Flat (1).glb",
+                           "sizeKB":  188.3,
+                           "name":  "Fall Flat (1)"
+                       },
+                       {
+                           "path":  "./library/animations/fall.glb",
+                           "sizeKB":  177.1,
+                           "name":  "fall"
+                       },
+                       {
+                           "path":  "./library/animations/Falling.glb",
+                           "sizeKB":  197.7,
+                           "name":  "Falling"
+                       },
+                       {
+                           "path":  "./library/animations/Female Dynamic Pose.glb",
+                           "sizeKB":  94.3,
+                           "name":  "Female Dynamic Pose"
+                       },
+                       {
+                           "path":  "./library/animations/Hit To Side Of Body.glb",
+                           "sizeKB":  201.4,
+                           "name":  "Hit To Side Of Body"
+                       },
+                       {
+                           "path":  "./library/animations/idle.glb",
+                           "sizeKB":  192.2,
+                           "name":  "idle"
+                       },
+                       {
+                           "path":  "./library/animations/Landing.glb",
+                           "sizeKB":  167.4,
+                           "name":  "Landing"
+                       },
+                       {
+                           "path":  "./library/animations/Nervously Look Around.glb",
+                           "sizeKB":  224.4,
+                           "name":  "Nervously Look Around"
+                       },
+                       {
+                           "path":  "./library/animations/Rumba Dancing.glb",
+                           "sizeKB":  136.9,
+                           "name":  "Rumba Dancing"
+                       },
+                       {
+                           "path":  "./library/animations/Shove Reaction.glb",
+                           "sizeKB":  204.4,
+                           "name":  "Shove Reaction"
+                       },
+                       {
+                           "path":  "./library/animations/Singing.glb",
+                           "sizeKB":  347.1,
+                           "name":  "Singing"
+                       },
+                       {
+                           "path":  "./library/animations/Sitting.glb",
+                           "sizeKB":  241.3,
+                           "name":  "Sitting"
+                       },
+                       {
+                           "path":  "./library/animations/Sword And Shield Crouch Idle.glb",
+                           "sizeKB":  121.3,
+                           "name":  "Sword And Shield Crouch Idle"
+                       },
+                       {
+                           "path":  "./library/animations/trip.glb",
+                           "sizeKB":  129.4,
+                           "name":  "trip"
+                       },
+                       {
+                           "path":  "./library/animations/Zombie Stumbling.glb",
+                           "sizeKB":  286.5,
+                           "name":  "Zombie Stumbling"
+                       },
+                       {
+                           "path":  "./library/animations/Zombie Transition.glb",
+                           "sizeKB":  167.6,
+                           "name":  "Zombie Transition"
+                       }
+                   ]
+}

@@ -248,7 +248,7 @@ export function buildHighQualityWorld(scene, renderer, isSoftwareGl) {
       float fbm(vec2 p) {
         float v = 0.0;
         float a = 0.5;
-        for (int i = 0; i < 5; i++) {
+        for (int i = 0; i < 3; i++) {
           v += a * noise(p);
           p *= 2.04;
           a *= 0.5;
@@ -288,7 +288,9 @@ export function buildHighQualityWorld(scene, renderer, isSoftwareGl) {
       }
     `
   });
-  const skyDome = new THREE.Mesh(new THREE.SphereGeometry(260, 48, 28), skyMat);
+  const skyDome = new THREE.Mesh(new THREE.SphereGeometry(260, 32, 20), skyMat);
+  skyDome.renderOrder = 9999;
+  skyDome.frustumCulled = false;
   scene.add(skyDome);
 
   // Build outdoor IBL reflection probe from sky scene
@@ -530,10 +532,10 @@ export function buildHighQualityWorld(scene, renderer, isSoftwareGl) {
     metalness: 0.86
   });
 
-  const glassMat = new THREE.MeshPhysicalMaterial({
+  const glassMat = new THREE.MeshStandardMaterial({
     color: 0x8db2c4,
-    roughness: 0.14,
-    metalness: 0.1,
+    roughness: 0.16,
+    metalness: 0.2,
     transparent: true,
     opacity: 0.42,
     side: THREE.DoubleSide
@@ -708,10 +710,6 @@ export function buildHighQualityWorld(scene, renderer, isSoftwareGl) {
   emberBed.position.set(burnX, 0.75, burnZ);
   scene.add(emberBed);
 
-  const burnLight = new THREE.PointLight(0xff7228, 8, 16, 1.6);
-  burnLight.position.set(burnX, 1.45, burnZ);
-  scene.add(burnLight);
-
   const glowSpriteMat = new THREE.SpriteMaterial({
     map: tex.warmGlow,
     color: 0xffaa55,
@@ -724,6 +722,23 @@ export function buildHighQualityWorld(scene, renderer, isSoftwareGl) {
   burnHalo.position.set(burnX, 1.15, burnZ);
   burnHalo.scale.set(2.3, 2.3, 1);
   scene.add(burnHalo);
+
+  // Zero-cost additive warm ground-light pool under burn barrel (replaces expensive scene-wide PointLight loop)
+  const warmPoolMat = new THREE.MeshBasicMaterial({
+    map: tex.warmGlow,
+    color: 0xff8c38,
+    transparent: true,
+    opacity: 0.36,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1
+  });
+  const burnPool = new THREE.Mesh(new THREE.PlaneGeometry(7.2, 7.2), warmPoolMat);
+  burnPool.rotation.x = -Math.PI / 2;
+  burnPool.position.set(burnX, getTerrainHeight(burnX, burnZ) + 0.05, burnZ);
+  scene.add(burnPool);
 
   // Warning Danger Sign outside Workshop
   pushTransformed(wsIron, new THREE.CylinderGeometry(0.05, 0.05, 2.4, 10), -28.0, 1.2, -9.2);
@@ -1001,28 +1016,30 @@ export function buildHighQualityWorld(scene, renderer, isSoftwareGl) {
     new THREE.Vector2(0.03, 1.42),
     new THREE.Vector2(0, 1.46)
   ], 20);
-  const templeLights = [];
+  const lampHalos = [];
   for (const lz of [-2.4, 2.4]) {
     const lx = shX - 1.5;
     pushTransformed(tpGold, lampStandGeo, lx, shFloorY, shZ + lz);
     addCircleObstacle(lx, shZ + lz, 0.4);
     const flame = new THREE.Mesh(
-      new THREE.SphereGeometry(0.09, 10, 8),
+      new THREE.SphereGeometry(0.09, 8, 6),
       new THREE.MeshBasicMaterial({ color: 0xffd27a })
     );
     flame.position.set(lx, shFloorY + 1.18, shZ + lz);
     scene.add(flame);
     const halo = new THREE.Sprite(glowSpriteMat);
     halo.position.set(lx, shFloorY + 1.22, shZ + lz);
-    halo.scale.set(1.15, 1.15, 1);
+    halo.scale.set(1.25, 1.25, 1);
     scene.add(halo);
+    lampHalos.push(halo);
   }
   lampStandGeo.dispose();
 
-  const shrineLight = new THREE.PointLight(0xffad42, 11, 20, 1.5);
-  shrineLight.position.set(shX - 0.8, shFloorY + 2.4, shZ);
-  scene.add(shrineLight);
-  templeLights.push(shrineLight);
+  // Zero-cost additive warm sanctuary floor glow pool inside temple shrine
+  const shrinePool = new THREE.Mesh(new THREE.PlaneGeometry(9.5, 9.5), warmPoolMat);
+  shrinePool.rotation.x = -Math.PI / 2;
+  shrinePool.position.set(shX - 0.8, shFloorY + 0.04, shZ);
+  scene.add(shrinePool);
 
   // Whitewashed & Moss-Streaked Stupa / Dagaba (Chaitya) at (x = 44, z = +11.5)
   const stuX = 44.5;
@@ -1148,10 +1165,10 @@ export function buildHighQualityWorld(scene, renderer, isSoftwareGl) {
       new THREE.Vector3(tx + leanX, baseY + h * 0.88, tz + leanZ)
     ];
     const rBase = (0.36 + rng() * 0.16) * scale * (isSacred ? 1.45 : 1.0);
-    barkGeos.push(createTaperedBranch(trunkPts, rBase, rBase * 0.28, 10, 8));
+    barkGeos.push(createTaperedBranch(trunkPts, rBase, rBase * 0.28, 8, 6));
 
     // Buttress roots flaring out at base
-    const rootCount = isSacred ? 5 : 3;
+    const rootCount = isSacred ? 4 : 3;
     for (let r = 0; r < rootCount; r++) {
       const ang = (r / rootCount) * Math.PI * 2 + rng() * 0.6;
       const rootPts = [
@@ -1159,11 +1176,11 @@ export function buildHighQualityWorld(scene, renderer, isSoftwareGl) {
         new THREE.Vector3(tx + Math.cos(ang) * rBase * 1.5, baseY + 0.25 * scale, tz + Math.sin(ang) * rBase * 1.5),
         new THREE.Vector3(tx + Math.cos(ang) * rBase * 2.4, baseY - 0.1, tz + Math.sin(ang) * rBase * 2.4)
       ];
-      barkGeos.push(createTaperedBranch(rootPts, rBase * 0.45, rBase * 0.1, 6, 6));
+      barkGeos.push(createTaperedBranch(rootPts, rBase * 0.45, rBase * 0.1, 4, 5));
     }
 
-    // Primary & secondary spreading limbs + dense botanical leaf cluster cards
-    const branchCount = isSacred ? 6 : (4 + Math.floor(rng() * 3));
+    // Primary & secondary spreading limbs + fuller botanical leaf clusters (50% fewer cards, same canopy volume)
+    const branchCount = isSacred ? 5 : 4;
     for (let b = 0; b < branchCount; b++) {
       const tJoin = 0.48 + (b / branchCount) * 0.42;
       const startPt = new THREE.Vector3().lerpVectors(trunkPts[1], trunkPts[3], tJoin);
@@ -1181,36 +1198,35 @@ export function buildHighQualityWorld(scene, renderer, isSoftwareGl) {
         startPt.y + bRise,
         startPt.z + Math.sin(bAng) * bLen
       );
-      barkGeos.push(createTaperedBranch([startPt, midPt, endPt], rBase * 0.36, rBase * 0.08, 7, 6));
+      barkGeos.push(createTaperedBranch([startPt, midPt, endPt], rBase * 0.36, rBase * 0.08, 5, 5));
 
-      // Place 3–5 layered botanical leaf cluster cards along each branch tip
-      const clusterCount = isSacred ? 6 : 4;
+      const clusterCount = isSacred ? 4 : 3;
       for (let c = 0; c < clusterCount; c++) {
-        const cPos = new THREE.Vector3().lerpVectors(midPt, endPt, 0.35 + (c / clusterCount) * 0.8);
-        cPos.x += (rng() - 0.5) * 1.9 * scale;
-        cPos.y += (rng() - 0.35) * 1.4 * scale;
-        cPos.z += (rng() - 0.5) * 1.9 * scale;
+        const cPos = new THREE.Vector3().lerpVectors(midPt, endPt, 0.38 + (c / clusterCount) * 0.72);
+        cPos.x += (rng() - 0.5) * 1.8 * scale;
+        cPos.y += (rng() - 0.35) * 1.2 * scale;
+        cPos.z += (rng() - 0.5) * 1.8 * scale;
         leafInstances.push({
           pos: cPos,
           rotY: rng() * Math.PI * 2,
           rotX: (rng() - 0.5) * 0.45,
-          scale: (0.95 + rng() * 0.65) * scale,
+          scale: (1.18 + rng() * 0.65) * scale,
           isSacred
         });
       }
     }
 
     // Crown leaf clusters
-    for (let c = 0; c < (isSacred ? 8 : 5); c++) {
+    for (let c = 0; c < (isSacred ? 5 : 3); c++) {
       leafInstances.push({
         pos: new THREE.Vector3(
-          trunkPts[3].x + (rng() - 0.5) * 2.4 * scale,
-          trunkPts[3].y + (rng() * 1.6) * scale,
-          trunkPts[3].z + (rng() - 0.5) * 2.4 * scale
+          trunkPts[3].x + (rng() - 0.5) * 2.2 * scale,
+          trunkPts[3].y + (rng() * 1.5) * scale,
+          trunkPts[3].z + (rng() - 0.5) * 2.2 * scale
         ),
         rotY: rng() * Math.PI * 2,
         rotX: (rng() - 0.5) * 0.4,
-        scale: (1.05 + rng() * 0.65) * scale,
+        scale: (1.28 + rng() * 0.6) * scale,
         isSacred
       });
     }
@@ -1257,8 +1273,8 @@ export function buildHighQualityWorld(scene, renderer, isSoftwareGl) {
     }
   }
 
-  // Merge all Forest Trunks & Limbs into a single batched mesh for top FPS performance
-  addMerged(barkGeos, barkMat, true, true);
+  // Merge all Forest Trunks & Limbs into a single mesh (canopyShadowMesh handles forest shadows at 0 GPU shadow cost)
+  addMerged(barkGeos, barkMat, false, true);
 
   // Pre-baked Dappled Ground Canopy Shadows under every tree (zero runtime shadow-map cost!)
   const canopyList = [{ x: bodhiX, z: bodhiZ, y: tpBaseY + 0.1, scale: 1.55 }, ...treeCoords];
@@ -1354,9 +1370,9 @@ export function buildHighQualityWorld(scene, renderer, isSoftwareGl) {
   // 8. INSTANCED SMOOTH MOSSY BOULDERS & FOREST UNDERGROWTH
   // =========================================================
   const boulderGeo = createSmoothBoulderGeometry();
-  const boulderCount = 72;
+  const boulderCount = 64;
   const boulderMesh = new THREE.InstancedMesh(boulderGeo, templeStoneMat, boulderCount);
-  boulderMesh.castShadow = true;
+  boulderMesh.castShadow = false;
   boulderMesh.receiveShadow = true;
 
   let bIdx = 0;
@@ -1406,7 +1422,7 @@ export function buildHighQualityWorld(scene, renderer, isSoftwareGl) {
   }
 
   // Instanced Forest Grass & Fern Tufts with Wind-Sway (650 lush 2-plane tufts in playable ring)
-  const grassGeo = createGrassTuftGeometry(1.25, 0.92);
+  const grassGeo = createGrassTuftGeometry(1.35, 0.98);
   const grassMat = new THREE.MeshStandardMaterial({
     map: tex.grassTuft,
     alphaTest: 0.38,
@@ -1428,7 +1444,7 @@ export function buildHighQualityWorld(scene, renderer, isSoftwareGl) {
     );
   };
 
-  const maxGrass = 650;
+  const maxGrass = 420;
   const grassMesh = new THREE.InstancedMesh(grassGeo, grassMat, maxGrass);
   grassMesh.receiveShadow = false;
 
@@ -1574,24 +1590,36 @@ export function buildHighQualityWorld(scene, renderer, isSoftwareGl) {
   }
 
   const sunOffset = sunDirection.clone().multiplyScalar(80);
+  let lastShadowX = 9999;
+  let lastShadowZ = 9999;
   function updateEnvironment(elapsed, delta, playerPos) {
     skyUniforms.uTime.value = elapsed;
     windUniform.uTime.value = elapsed;
 
-    // Keep shadow frustum centered near player (texel-snapped) for crisp shadows everywhere
+    // Cache static directional shadow map and only re-bake when player moves > 1.5m
     if (sunLight.castShadow && playerPos) {
-      const snap = 1.0;
-      const sx = Math.round(playerPos.x / snap) * snap;
-      const sz = Math.round(playerPos.z / snap) * snap;
-      sunLight.target.position.set(sx, 0, sz);
-      sunLight.position.set(sx + sunOffset.x, sunOffset.y, sz + sunOffset.z);
+      const dx = playerPos.x - lastShadowX;
+      const dz = playerPos.z - lastShadowZ;
+      if (dx * dx + dz * dz >= 2.25) {
+        const snap = 1.5;
+        const sx = Math.round(playerPos.x / snap) * snap;
+        const sz = Math.round(playerPos.z / snap) * snap;
+        lastShadowX = sx;
+        lastShadowZ = sz;
+        sunLight.target.position.set(sx, 0, sz);
+        sunLight.position.set(sx + sunOffset.x, sunOffset.y, sz + sunOffset.z);
+        renderer.shadowMap.needsUpdate = true;
+      }
     }
 
-    // Flicker workshop burn barrel & temple oil lamp lights + warm halo
-    const flicker = Math.sin(elapsed * 13.7) * 1.4 + Math.cos(elapsed * 23.1) * 0.9;
-    burnLight.intensity = 7.5 + flicker;
-    burnHalo.scale.setScalar(2.25 + flicker * 0.08);
-    shrineLight.intensity = 10.5 + Math.sin(elapsed * 8.3) * 0.9 + Math.cos(elapsed * 15.2) * 0.5;
+    // Flicker warm halos & glow pools without per-frame PointLight shader cost
+    const flicker = Math.sin(elapsed * 13.7) * 0.14 + Math.cos(elapsed * 23.1) * 0.09;
+    burnHalo.scale.setScalar(2.25 + flicker);
+    warmPoolMat.opacity = 0.34 + flicker * 0.15;
+    const lampScale = 1.22 + Math.sin(elapsed * 8.3) * 0.08;
+    for (let i = 0; i < lampHalos.length; i++) {
+      lampHalos[i].scale.setScalar(lampScale);
+    }
 
     // Animate burn barrel rising embers
     const eAttr = emberGeo.attributes.position;

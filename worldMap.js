@@ -16,7 +16,45 @@ function smoothstep(edge0, edge1, x) {
   return t * t * (3 - 2 * t);
 }
 
-// Smooth, continuous terrain heightfield across roads, workshop pad, temple terrace + stairs, and outer hills
+// Pre-baked bilinear FBM lookup tables (50x faster than per-frame multi-octave noise!)
+const LUT_HALF = 170;
+const LUT_SIZE = 257;
+const LUT_MAX = LUT_SIZE - 1;
+const LUT_INV_SPAN = LUT_MAX / (LUT_HALF * 2);
+const hillNoiseLUT = new Float32Array(LUT_SIZE * LUT_SIZE);
+const rimNoiseLUT = new Float32Array(LUT_SIZE * LUT_SIZE);
+{
+  for (let iz = 0; iz < LUT_SIZE; iz++) {
+    const z = -LUT_HALF + (iz / LUT_MAX) * (LUT_HALF * 2);
+    const vHill = (z + 170) / 340;
+    const vRim = (z + 200) / 400;
+    const rowOff = iz * LUT_SIZE;
+    for (let ix = 0; ix < LUT_SIZE; ix++) {
+      const x = -LUT_HALF + (ix / LUT_MAX) * (LUT_HALF * 2);
+      const uHill = (x + 170) / 340;
+      const n1 = tileableFbm(uHill, vHill, 6, 4, 55) - 0.45;
+      const n2 = tileableFbm(uHill, vHill, 14, 3, 91) - 0.5;
+      hillNoiseLUT[rowOff + ix] = n1 * 3.6 + n2 * 1.1;
+      rimNoiseLUT[rowOff + ix] = tileableFbm((x + 200) / 400, vRim, 8, 4, 143);
+    }
+  }
+}
+
+function sampleNoiseLUT(lut, x, z) {
+  const fx = Math.max(0, Math.min(LUT_MAX - 0.0001, (x + LUT_HALF) * LUT_INV_SPAN));
+  const fz = Math.max(0, Math.min(LUT_MAX - 0.0001, (z + LUT_HALF) * LUT_INV_SPAN));
+  const ix = fx | 0;
+  const iz = fz | 0;
+  const tx = fx - ix;
+  const tz = fz - iz;
+  const row0 = iz * LUT_SIZE + ix;
+  const row1 = row0 + LUT_SIZE;
+  const a = lut[row0] + (lut[row0 + 1] - lut[row0]) * tx;
+  const b = lut[row1] + (lut[row1 + 1] - lut[row1]) * tx;
+  return a + (b - a) * tz;
+}
+
+// Smooth, continuous terrain heightfield across roads, workshop/house pad, temple terrace + stairs, clearings, and outer hills
 export function getTerrainHeight(x, z) {
   // 1. Temple Terrace (East: x in [28, 62], z in [-22, 22]) with walkable stairs at x in [21.5, 28], z in [-4.5, 4.5]
   const tx = smoothstep(26.8, 28.2, x) * (1 - smoothstep(61.5, 63.2, x));
@@ -29,23 +67,34 @@ export function getTerrainHeight(x, z) {
 
   const templeHeight = Math.max(terraceMask * 1.25, stairHeight);
 
-  // 2. Workshop Concrete Pad (West: x in [-56, -24], z in [-22, 22])
+  // 2. Workshop & Undead House Concrete/Yard Pad (West: x in [-56, -24], z in [-23, 22])
   const wx = smoothstep(-57.0, -55.2, x) * (1 - smoothstep(-24.8, -23.0, x));
-  const wz = smoothstep(-22.8, -21.2, z) * (1 - smoothstep(21.2, 22.8, z));
+  const wz = smoothstep(-24.0, -22.2, z) * (1 - smoothstep(21.2, 22.8, z));
   const workshopPad = wx * wz * 0.08;
 
-  // 3. Natural rolling forest ground outside the central crossroads & pads
+  // 3. Flat clearings for North Ruin Sanctuary (0, -38) and South-West Crash Site (-24, 33)
+  const northDist = Math.hypot(x, z + 38);
+  const northClearingMask = 1 - smoothstep(10.5, 17.5, northDist);
+  const crashDist = Math.hypot(x + 24, z - 33);
+  const crashClearingMask = 1 - smoothstep(6.5, 12.5, crashDist);
+
+  // 4. Natural rolling forest ground outside central crossroads, pads, & clearings
   const dist = Math.hypot(x, z);
   const roadClear = smoothstep(5.5, 11.0, Math.abs(z)) * smoothstep(5.5, 11.0, Math.abs(x));
   const centerFlat = smoothstep(24, 46, dist);
-  const n1 = tileableFbm((x + 170) / 340, (z + 170) / 340, 6, 4, 55) - 0.45;
-  const n2 = tileableFbm((x + 170) / 340, (z + 170) / 340, 14, 3, 91) - 0.5;
-  const rollingHills = (n1 * 3.6 + n2 * 1.1) * centerFlat * roadClear * (1 - terraceMask) * (1 - wx * wz);
+  const hillBase = sampleNoiseLUT(hillNoiseLUT, x, z);
+  const rollingHills =
+    hillBase *
+    centerFlat *
+    roadClear *
+    (1 - terraceMask) *
+    (1 - wx * wz) *
+    (1 - northClearingMask) *
+    (1 - crashClearingMask);
 
-  // 4. Outer Valley Rim Mountains (r > 78m) so horizon is naturally framed by forested ridges
+  // 5. Outer Valley Rim Mountains (r > 78m) framing the horizon
   const rim = smoothstep(76, 145, dist);
-  const rimNoise = tileableFbm((x + 200) / 400, (z + 200) / 400, 8, 4, 143);
-  const outerRidge = rim * rim * (14 + rimNoise * 18);
+  const outerRidge = rim > 0 ? rim * rim * (14 + sampleNoiseLUT(rimNoiseLUT, x, z) * 18) : 0;
 
   return Math.max(templeHeight, workshopPad) + rollingHills + outerRidge;
 }
@@ -83,77 +132,9 @@ function pushTransformed(bucket, geo, x, y, z, rx = 0, ry = 0, rz = 0, sx = 1, s
   return g;
 }
 
-// Create curved tapered branch geometry along a 3D spline
-function createTaperedBranch(points, rStart, rEnd, tubularSegs = 12, radialSegs = 9) {
-  const curve = new THREE.CatmullRomCurve3(points);
-  const geo = new THREE.TubeGeometry(curve, tubularSegs, 1, radialSegs, false);
-  const pos = geo.attributes.position;
-  const ringStride = radialSegs + 1;
-  const tmpCenter = new THREE.Vector3();
-  const tmpVert = new THREE.Vector3();
-
-  for (let i = 0; i <= tubularSegs; i++) {
-    const t = i / tubularSegs;
-    curve.getPointAt(t, tmpCenter);
-    const radius = THREE.MathUtils.lerp(rStart, rEnd, Math.pow(t, 0.85));
-    for (let j = 0; j < ringStride; j++) {
-      const idx = i * ringStride + j;
-      tmpVert.fromBufferAttribute(pos, idx);
-      tmpVert.sub(tmpCenter).multiplyScalar(radius).add(tmpCenter);
-      pos.setXYZ(idx, tmpVert.x, tmpVert.y, tmpVert.z);
-    }
-  }
-  pos.needsUpdate = true;
-  geo.computeVertexNormals();
-  return geo;
-}
-
-// Curved 2-plane crossed botanical foliage cluster geometry (lush 54-leaf texture, 33% less overdraw)
-function createBotanicalClusterGeometry(width = 2.6, height = 2.3) {
-  const parts = [];
-  for (let i = 0; i < 2; i++) {
-    const plane = new THREE.PlaneGeometry(width, height, 2, 2);
-    const pos = plane.attributes.position;
-    for (let v = 0; v < pos.count; v++) {
-      const px = pos.getX(v);
-      const py = pos.getY(v);
-      const arch = -0.22 * (px * px + py * py * 0.6);
-      pos.setZ(v, arch);
-    }
-    plane.computeVertexNormals();
-    plane.rotateY((i * Math.PI) / 2);
-    plane.rotateX(i === 0 ? 0.14 : -0.14);
-    parts.push(plane);
-  }
-  const merged = mergeGroup(parts);
-  parts.forEach((p) => p.dispose());
-  return merged;
-}
-
-// Curved 2-plane crossed grass/fern tuft geometry
-function createGrassTuftGeometry(width = 1.15, height = 0.85) {
-  const parts = [];
-  for (let i = 0; i < 2; i++) {
-    const plane = new THREE.PlaneGeometry(width, height, 2, 2);
-    plane.translate(0, height * 0.48, 0);
-    const pos = plane.attributes.position;
-    for (let v = 0; v < pos.count; v++) {
-      const py = pos.getY(v);
-      const bend = Math.pow(Math.max(0, py / height), 1.7) * 0.24;
-      pos.setZ(v, pos.getZ(v) + bend);
-    }
-    plane.computeVertexNormals();
-    plane.rotateY((i * Math.PI) / 2);
-    parts.push(plane);
-  }
-  const merged = mergeGroup(parts);
-  parts.forEach((p) => p.dispose());
-  return merged;
-}
-
-// Smooth subdivided displaced boulder geometry (detail 2 = 320 smooth tris, 4x faster than detail 3)
+// Smooth subdivided displaced mossy boulder geometry
 function createSmoothBoulderGeometry() {
-  const geo = new THREE.IcosahedronGeometry(1, 2);
+  const geo = new THREE.IcosahedronGeometry(1, 1);
   const pos = geo.attributes.position;
   const v = new THREE.Vector3();
   for (let i = 0; i < pos.count; i++) {
@@ -175,6 +156,7 @@ export function buildHighQualityWorld(scene, renderer, isSoftwareGl) {
   const obstacles = [];
   const worldColliders = [];
   const bulletProxyGeos = [];
+  const bulletColliders = [];
   const animatedShaderUniforms = [];
 
   const addProxyBox = (x, y, z, w, h, d, ry = 0) => {
@@ -188,21 +170,55 @@ export function buildHighQualityWorld(scene, renderer, isSoftwareGl) {
     g.dispose();
   };
 
+  // Spatial Hash Grid for O(1) broadphase collision queries
+  const GRID_CELL = 12;
+  const spatialGrid = new Map();
+  let collisionStamp = 0;
+
+  const insertObstacleToGrid = (ob, minX, maxX, minZ, maxZ) => {
+    const gx0 = Math.floor(minX / GRID_CELL);
+    const gx1 = Math.floor(maxX / GRID_CELL);
+    const gz0 = Math.floor(minZ / GRID_CELL);
+    const gz1 = Math.floor(maxZ / GRID_CELL);
+    for (let gz = gz0; gz <= gz1; gz++) {
+      for (let gx = gx0; gx <= gx1; gx++) {
+        const key = ((gx + 64) << 10) | (gz + 64);
+        let bucket = spatialGrid.get(key);
+        if (!bucket) {
+          bucket = [];
+          spatialGrid.set(key, bucket);
+        }
+        bucket.push(ob);
+      }
+    }
+  };
+
   const addCircleObstacle = (x, z, radius) => {
-    obstacles.push({ type: 'circle', x, z, radius });
+    const ob = { type: 'circle', x, z, radius, _stamp: 0 };
+    obstacles.push(ob);
+    insertObstacleToGrid(ob, x - radius, x + radius, z - radius, z + radius);
   };
   const addBoxObstacle = (x, z, fullW, fullD, rotY = 0) => {
-    obstacles.push({
+    const hw = fullW * 0.5;
+    const hd = fullD * 0.5;
+    const cosW = Math.cos(rotY);
+    const sinW = Math.sin(rotY);
+    const ob = {
       type: 'box',
       x,
       z,
-      hw: fullW * 0.5,
-      hd: fullD * 0.5,
+      hw,
+      hd,
       cos: Math.cos(-rotY),
       sin: Math.sin(-rotY),
-      cosW: Math.cos(rotY),
-      sinW: Math.sin(rotY)
-    });
+      cosW,
+      sinW,
+      _stamp: 0
+    };
+    obstacles.push(ob);
+    const extX = Math.abs(hw * cosW) + Math.abs(hd * sinW);
+    const extZ = Math.abs(hw * sinW) + Math.abs(hd * cosW);
+    insertObstacleToGrid(ob, x - extX, x + extX, z - extZ, z + extZ);
   };
 
   // =========================================================
@@ -269,13 +285,11 @@ export function buildHighQualityWorld(scene, renderer, isSoftwareGl) {
           ? mix(horizon, mix(midSky, zenith, pow(elev, 0.65)), smoothstep(0.0, 0.45, elev))
           : mix(horizon, groundCol, smoothstep(0.0, -0.2, elev));
 
-        // Mie solar scattering & sun disc
         float sunCos = max(dot(dir, uSunDir), 0.0);
         sky += vec3(1.0, 0.78, 0.48) * pow(sunCos, 6.0) * 0.32;
         sky += vec3(1.0, 0.90, 0.70) * pow(sunCos, 64.0) * 0.55;
         sky += vec3(1.4, 1.32, 1.15) * smoothstep(0.9991, 0.9997, sunCos);
 
-        // Soft drifting FBM cloud layer
         if (dir.y > 0.02) {
           vec2 cloudUv = dir.xz / (dir.y + 0.18) * 1.45 + vec2(uTime * 0.008, uTime * 0.003);
           float c = fbm(cloudUv);
@@ -288,7 +302,7 @@ export function buildHighQualityWorld(scene, renderer, isSoftwareGl) {
       }
     `
   });
-  const skyDome = new THREE.Mesh(new THREE.SphereGeometry(260, 32, 20), skyMat);
+  const skyDome = new THREE.Mesh(new THREE.SphereGeometry(195, 24, 16), skyMat);
   skyDome.renderOrder = 9999;
   skyDome.frustumCulled = false;
   scene.add(skyDome);
@@ -306,16 +320,16 @@ export function buildHighQualityWorld(scene, renderer, isSoftwareGl) {
   // =========================================================
   // 2. THREE-POINT OUTDOOR LIGHTING & ATMOSPHERIC FOG
   // =========================================================
-  scene.fog = new THREE.FogExp2(0xc2cbd2, 0.0088);
+  scene.fog = new THREE.FogExp2(0xc2cbd2, 0.0082);
 
-  const hemiLight = new THREE.HemisphereLight(0xaad0ff, 0x454132, 1.05);
+  const hemiLight = new THREE.HemisphereLight(0xaad0ff, 0x454132, 1.12);
   scene.add(hemiLight);
 
   const sunLight = new THREE.DirectionalLight(0xfff0d4, 2.9);
   sunLight.position.copy(sunDirection).multiplyScalar(80);
   sunLight.castShadow = !isSoftwareGl;
-  sunLight.shadow.mapSize.width = 1024;
-  sunLight.shadow.mapSize.height = 1024;
+  sunLight.shadow.mapSize.width = 768;
+  sunLight.shadow.mapSize.height = 768;
   sunLight.shadow.camera.near = 10;
   sunLight.shadow.camera.far = 165;
   const shadowSpan = 34;
@@ -328,15 +342,15 @@ export function buildHighQualityWorld(scene, renderer, isSoftwareGl) {
   scene.add(sunLight);
   scene.add(sunLight.target);
 
-  const bounceLight = new THREE.DirectionalLight(0x88b4dc, 0.45);
+  const bounceLight = new THREE.DirectionalLight(0x88b4dc, 0.48);
   bounceLight.position.set(-40, 25, -45);
   scene.add(bounceLight);
 
   // =========================================================
-  // 3. SCULPTED TERRAIN WITH PRE-BAKED AO & BLENDED ROADWAYS
+  // 3. SCULPTED TERRAIN WITH PRE-BAKED AO & FOREST TRAILS
   // =========================================================
   const terrainSize = 340;
-  const terrainSegs = 108;
+  const terrainSegs = 76;
   const terrainGeo = new THREE.PlaneGeometry(terrainSize, terrainSize, terrainSegs, terrainSegs);
   terrainGeo.rotateX(-Math.PI / 2);
 
@@ -357,23 +371,28 @@ export function buildHighQualityWorld(scene, renderer, isSoftwareGl) {
     const distToRoadZ = Math.abs(z);
     const distToRoadX = Math.abs(x);
     const onMainRoad = (distToRoadZ < 4.5 && x > -34 && x < 23) || (distToRoadX < 4.5 && z > -28 && z < 28);
+    const onNorthTrail = distToRoadX < 3.6 && z <= -24 && z > -40;
+    const onNorthArenaFloor = Math.hypot(x, z + 38) < 10.5;
+    const onCrashTrail = Math.abs(x + z * 0.72) < 3.0 && z > 10 && z < 34;
     const onCenterPlaza = Math.hypot(x, z) < 13.5;
 
     const macro = tileableFbm((x + 170) / 340, (z + 170) / 340, 10, 3, 33);
     if (onMainRoad || onCenterPlaza) {
       cTemp.copy(cRoad).lerp(cEarth, macro * 0.35);
-    } else if (x < -20 && x > -60 && Math.abs(z) < 25) {
-      cTemp.copy(cEarth).lerp(cRoad, 0.55);
+    } else if (onNorthTrail || onNorthArenaFloor || onCrashTrail) {
+      cTemp.copy(cEarth).lerp(cGrass, 0.25 + macro * 0.25);
+    } else if (x < -20 && x > -60 && Math.abs(z) < 26) {
+      cTemp.copy(cEarth).lerp(cRoad, 0.5);
     } else {
       cTemp.copy(cGrass).lerp(cDeepMoss, macro);
       if (y > 2.2) cTemp.lerp(cDeepMoss, 0.45);
     }
 
-    // Pre-bake ambient occlusion in workshop interior, temple terrace foot, and outer forest floor
     let ao = 1.0;
     if (x > -53 && x < -31 && Math.abs(z) < 9.2) ao *= 0.72;
+    if (x > -48 && x < -35 && z > -20 && z < -9) ao *= 0.78; // under Undead House eaves
     if (Math.abs(x - 27.5) < 2.2 && Math.abs(z) > 4.5 && Math.abs(z) < 22) ao *= 0.74;
-    if (Math.hypot(x, z) > 30 && Math.abs(z) > 8 && (x > -18 || x < -58)) ao *= 0.86;
+    if (Math.hypot(x, z) > 30 && Math.abs(z) > 8 && (x > -18 || x < -58)) ao *= 0.88;
 
     tColors[i * 3] = cTemp.r * ao;
     tColors[i * 3 + 1] = cTemp.g * ao;
@@ -389,6 +408,7 @@ export function buildHighQualityWorld(scene, renderer, isSoftwareGl) {
     roughnessMap: tex.forestFloor.roughnessMap,
     roughness: 0.92,
     metalness: 0.04,
+    envMapIntensity: 0,
     vertexColors: true
   });
   const terrainMesh = new THREE.Mesh(terrainGeo, terrainMat);
@@ -408,8 +428,9 @@ export function buildHighQualityWorld(scene, renderer, isSoftwareGl) {
   terrainProxyGeo.computeVertexNormals();
   const terrainProxyMesh = new THREE.Mesh(terrainProxyGeo, new THREE.MeshBasicMaterial());
   terrainProxyMesh.updateMatrixWorld(true);
+  bulletColliders.push(terrainProxyMesh);
 
-  // Paved Cracked Asphalt Crossroads & Workshop Yard Overlay
+  // Paved Cracked Asphalt Crossroads & Plaza
   const roadMat = new THREE.MeshStandardMaterial({
     map: tex.asphalt.map,
     normalMap: tex.asphalt.normalMap,
@@ -434,7 +455,7 @@ export function buildHighQualityWorld(scene, renderer, isSoftwareGl) {
   roadParts.forEach((g) => g.dispose());
 
   // =========================================================
-  // SHARED PBR MATERIALS FOR STRUCTURES
+  // SHARED PBR MATERIALS FOR STRUCTURES & BOULDERS
   // =========================================================
   const concreteMat = new THREE.MeshStandardMaterial({
     map: tex.concrete.map,
@@ -491,25 +512,6 @@ export function buildHighQualityWorld(scene, renderer, isSoftwareGl) {
     metalness: 0.04
   });
 
-  const whiteStuccoMat = new THREE.MeshStandardMaterial({
-    color: 0xe6dfd3,
-    normalMap: tex.concrete.normalMap,
-    normalScale: new THREE.Vector2(0.8, 0.8),
-    roughnessMap: tex.concrete.roughnessMap,
-    roughness: 0.88,
-    metalness: 0.02
-  });
-
-  const clayTileMat = new THREE.MeshStandardMaterial({
-    map: tex.clayTiles.map,
-    normalMap: tex.clayTiles.normalMap,
-    normalScale: new THREE.Vector2(1.45, 1.45),
-    roughnessMap: tex.clayTiles.roughnessMap,
-    roughness: 0.78,
-    metalness: 0.05,
-    side: THREE.DoubleSide
-  });
-
   const woodMat = new THREE.MeshStandardMaterial({
     map: tex.wood.map,
     normalMap: tex.wood.normalMap,
@@ -520,16 +522,8 @@ export function buildHighQualityWorld(scene, renderer, isSoftwareGl) {
 
   const goldMat = new THREE.MeshStandardMaterial({
     color: 0xe2b144,
-    roughness: 0.22,
-    metalness: 0.94
-  });
-
-  const bronzeMat = new THREE.MeshStandardMaterial({
-    color: 0x8f6b36,
-    normalMap: tex.concrete.normalMap,
-    normalScale: new THREE.Vector2(0.35, 0.35),
-    roughness: 0.34,
-    metalness: 0.86
+    roughness: 0.24,
+    metalness: 0.92
   });
 
   const glassMat = new THREE.MeshStandardMaterial({
@@ -541,17 +535,22 @@ export function buildHighQualityWorld(scene, renderer, isSoftwareGl) {
     side: THREE.DoubleSide
   });
 
-  const barkMat = new THREE.MeshStandardMaterial({
-    map: tex.bark.map,
-    normalMap: tex.bark.normalMap,
-    normalScale: new THREE.Vector2(1.5, 1.5),
-    roughnessMap: tex.bark.roughnessMap,
-    roughness: 0.95,
-    metalness: 0.02
-  });
+  const addMerged = (geos, mat, cast = true, receive = true) => {
+    const merged = mergeGroup(geos);
+    geos.forEach((g) => g.dispose());
+    if (!merged) return null;
+    const mesh = new THREE.Mesh(merged, mat);
+    mesh.castShadow = cast;
+    mesh.receiveShadow = receive;
+    mesh.matrixAutoUpdate = false;
+    mesh.updateMatrix();
+    scene.add(mesh);
+    worldColliders.push(mesh);
+    return mesh;
+  };
 
   // =========================================================
-  // 4. ZONE 1: ABANDONED INDUSTRIAL WORKSHOP (West: x = -42)
+  // 4. ZONE 1: ABANDONED WORKSHOP & SALVAGE YARD (West: x = -42)
   // =========================================================
   const wsConcrete = [];
   const wsIron = [];
@@ -563,17 +562,13 @@ export function buildHighQualityWorld(scene, renderer, isSoftwareGl) {
   const wsX = -42;
   const wsZ = 0;
 
-  // Concrete workshop floor slab & curb
   pushTransformed(wsConcrete, new THREE.BoxGeometry(22, 0.22, 18), wsX, 0.09, wsZ);
-  // Concrete perimeter half-walls (open wide front bay facing East toward player, broken side openings)
-  // Back wall (West, x = -52.5) with doorway gap at z = [-2, 2]
   pushTransformed(wsConcrete, new THREE.BoxGeometry(0.65, 3.6, 6.8), wsX - 10.5, 1.85, wsZ - 5.4);
   pushTransformed(wsConcrete, new THREE.BoxGeometry(0.65, 3.6, 6.8), wsX - 10.5, 1.85, wsZ + 5.4);
   pushTransformed(wsConcrete, new THREE.BoxGeometry(0.65, 1.2, 4.2), wsX - 10.5, 3.05, wsZ);
   addBoxObstacle(wsX - 10.5, wsZ - 5.4, 0.9, 6.8);
   addBoxObstacle(wsX - 10.5, wsZ + 5.4, 0.9, 6.8);
 
-  // North wall (z = -8.6) with 2 industrial window cutouts
   pushTransformed(wsConcrete, new THREE.BoxGeometry(21.4, 1.3, 0.6), wsX, 0.7, wsZ - 8.6);
   pushTransformed(wsConcrete, new THREE.BoxGeometry(4.2, 2.3, 0.6), wsX - 8.5, 2.5, wsZ - 8.6);
   pushTransformed(wsConcrete, new THREE.BoxGeometry(4.4, 2.3, 0.6), wsX, 2.5, wsZ - 8.6);
@@ -581,19 +576,16 @@ export function buildHighQualityWorld(scene, renderer, isSoftwareGl) {
   pushTransformed(wsConcrete, new THREE.BoxGeometry(21.4, 0.7, 0.6), wsX, 4.0, wsZ - 8.6);
   addBoxObstacle(wsX, wsZ - 8.6, 21.4, 0.9);
 
-  // South wall (z = +8.6) partially ruined with open breach at x in [-41, -36]
   pushTransformed(wsConcrete, new THREE.BoxGeometry(10.5, 2.8, 0.6), wsX - 5.2, 1.45, wsZ + 8.6);
   pushTransformed(wsConcrete, new THREE.BoxGeometry(4.6, 1.5, 0.6), wsX + 8.2, 0.8, wsZ + 8.6);
   addBoxObstacle(wsX - 5.2, wsZ + 8.6, 10.5, 0.9);
   addBoxObstacle(wsX + 8.2, wsZ + 8.6, 4.6, 0.9);
 
-  // Front bay corner walls (East, x = -31.5), wide 10m central opening
   pushTransformed(wsConcrete, new THREE.BoxGeometry(0.65, 3.6, 3.8), wsX + 10.5, 1.85, wsZ - 6.8);
   pushTransformed(wsConcrete, new THREE.BoxGeometry(0.65, 3.6, 3.8), wsX + 10.5, 1.85, wsZ + 6.8);
   addBoxObstacle(wsX + 10.5, wsZ - 6.8, 0.9, 3.8);
   addBoxObstacle(wsX + 10.5, wsZ + 6.8, 0.9, 3.8);
 
-  // Extruded Steel I-Beam Columns & Gabled Roof Trusses
   const iBeamShape = new THREE.Shape();
   iBeamShape.moveTo(-0.14, -0.18);
   iBeamShape.lineTo(0.14, -0.18);
@@ -619,7 +611,6 @@ export function buildHighQualityWorld(scene, renderer, isSoftwareGl) {
     addCircleObstacle(bx, wsZ - 8.3, 0.32);
     addCircleObstacle(bx, wsZ + 8.3, 0.32);
 
-    // Pitched Roof Truss (2 angled rafters + tie chord + vertical king post)
     pushTransformed(wsIron, new THREE.BoxGeometry(0.18, 0.24, 9.6), bx, 6.2, wsZ - 4.3, 0.24, 0, 0);
     pushTransformed(wsIron, new THREE.BoxGeometry(0.18, 0.24, 9.6), bx, 6.2, wsZ + 4.3, -0.24, 0, 0);
     pushTransformed(wsIron, new THREE.BoxGeometry(0.16, 0.22, 16.8), bx, 5.2, wsZ);
@@ -627,7 +618,6 @@ export function buildHighQualityWorld(scene, renderer, isSoftwareGl) {
   }
   colBeamGeo.dispose();
 
-  // Industrial Window Frames & Broken Glass Panes along North Wall
   for (const wxOff of [-4.2, 4.2]) {
     const winX = wsX + wxOff;
     for (let bar = -1.6; bar <= 1.6; bar += 0.8) {
@@ -637,36 +627,30 @@ export function buildHighQualityWorld(scene, renderer, isSoftwareGl) {
     pushTransformed(wsGlass, new THREE.PlaneGeometry(1.6, 1.2), winX - 0.8, 2.05, wsZ - 8.6);
   }
 
-  // Partially Collapsed Corrugated Roof Panels (leaving dramatic sunlit openings)
   const roofPanelGeo = new THREE.BoxGeometry(7.2, 0.08, 9.4);
   pushTransformed(wsCorrugated, roofPanelGeo, wsX - 7.0, 6.42, wsZ - 4.4, 0.24, 0, 0);
   pushTransformed(wsCorrugated, roofPanelGeo, wsX + 0.1, 6.42, wsZ - 4.4, 0.24, 0, 0);
   pushTransformed(wsCorrugated, roofPanelGeo, wsX + 7.2, 6.42, wsZ - 4.4, 0.24, 0, 0);
   pushTransformed(wsCorrugated, roofPanelGeo, wsX - 7.0, 6.42, wsZ + 4.4, -0.24, 0, 0);
-  // Tilted collapsed panel resting on beam/floor at South-East bay
   pushTransformed(wsCorrugated, roofPanelGeo, wsX + 4.8, 3.8, wsZ + 5.8, -0.58, 0.12, -0.18);
   roofPanelGeo.dispose();
 
-  // Overhead Gantry Crane Trolley & Hanging Chain Hook
   pushTransformed(wsOchre, new THREE.BoxGeometry(19.5, 0.42, 0.36), wsX, 4.85, wsZ - 2.2);
   pushTransformed(wsOchre, new THREE.BoxGeometry(1.4, 0.55, 1.1), wsX - 2.5, 4.55, wsZ - 2.2);
   pushTransformed(wsIron, new THREE.CylinderGeometry(0.04, 0.04, 2.4, 10), wsX - 2.5, 3.1, wsZ - 2.2);
   pushTransformed(wsIron, new THREE.TorusGeometry(0.22, 0.05, 10, 20, Math.PI * 1.4), wsX - 2.5, 1.78, wsZ - 2.2, 0, 0, Math.PI * 0.8);
 
-  // Wrecked Abandoned Pickup Truck on Blocks inside Workshop (x = -40, z = -2.2)
+  // Wrecked Abandoned Pickup Truck on Blocks
   const trX = -39.5;
   const trZ = -2.2;
   const trRot = 0.28;
-  // Cinder blocks + chassis rails + axles
   pushTransformed(wsConcrete, new THREE.BoxGeometry(0.55, 0.35, 0.45), trX - 1.4, 0.35, trZ - 0.8, 0, trRot, 0);
   pushTransformed(wsConcrete, new THREE.BoxGeometry(0.55, 0.35, 0.45), trX + 1.4, 0.35, trZ + 0.8, 0, trRot, 0);
   pushTransformed(wsIron, new THREE.BoxGeometry(4.6, 0.24, 1.55), trX, 0.65, trZ, 0, trRot, 0);
-  // Cab + Engine Hood + Flatbed
-  pushTransformed(wsOchre, new THREE.BoxGeometry(1.75, 0.72, 1.82), trX + 1.45, 1.05, trZ - 0.42, 0, trRot, 0); // Hood
-  pushTransformed(wsOchre, new THREE.BoxGeometry(1.55, 1.15, 1.86), trX - 0.1, 1.45, trZ + 0.03, 0, trRot, 0); // Cab
-  pushTransformed(wsOchre, new THREE.BoxGeometry(2.2, 0.58, 1.9), trX - 1.85, 1.05, trZ + 0.54, 0, trRot, 0); // Bed
+  pushTransformed(wsOchre, new THREE.BoxGeometry(1.75, 0.72, 1.82), trX + 1.45, 1.05, trZ - 0.42, 0, trRot, 0);
+  pushTransformed(wsOchre, new THREE.BoxGeometry(1.55, 1.15, 1.86), trX - 0.1, 1.45, trZ + 0.03, 0, trRot, 0);
+  pushTransformed(wsOchre, new THREE.BoxGeometry(2.2, 0.58, 1.9), trX - 1.85, 1.05, trZ + 0.54, 0, trRot, 0);
   pushTransformed(wsGlass, new THREE.PlaneGeometry(1.6, 0.62), trX + 0.65, 1.68, trZ - 0.18, -0.35, trRot + Math.PI / 2, 0);
-  // 4 Heavy Rubber Tires
   const tireGeo = new THREE.CylinderGeometry(0.46, 0.46, 0.32, 22);
   tireGeo.rotateX(Math.PI / 2);
   for (const [lx, lz] of [[-1.55, -0.95], [-1.55, 0.95], [1.45, -0.95], [1.45, 0.95]]) {
@@ -677,21 +661,19 @@ export function buildHighQualityWorld(scene, renderer, isSoftwareGl) {
   tireGeo.dispose();
   addBoxObstacle(trX, trZ, 4.9, 2.3, trRot);
 
-  // Heavy Industrial Lathe / Generator Machine (x = -46.5, z = +4.6)
+  // Heavy Industrial Lathe & Workbench
   pushTransformed(wsIron, new THREE.BoxGeometry(2.8, 0.95, 1.2), -46.5, 0.65, 4.6);
   pushTransformed(wsCorrugated, new THREE.CylinderGeometry(0.45, 0.45, 1.4, 20), -47.0, 1.45, 4.6, 0, 0, Math.PI / 2);
   pushTransformed(wsIron, new THREE.CylinderGeometry(0.38, 0.38, 0.14, 24), -45.6, 1.45, 4.6, 0, 0, Math.PI / 2);
   pushTransformed(wsIron, new THREE.CylinderGeometry(0.08, 0.08, 2.6, 12), -47.3, 2.5, 4.6);
   addBoxObstacle(-46.5, 4.6, 3.0, 1.5);
 
-  // Workbench & Stacked Wooden Pallets & Cable Spools
   pushTransformed(wsWood, new THREE.BoxGeometry(3.4, 0.12, 1.05), -44.0, 1.05, -7.2);
   pushTransformed(wsIron, new THREE.BoxGeometry(0.1, 0.9, 0.9), -45.5, 0.6, -7.2);
   pushTransformed(wsIron, new THREE.BoxGeometry(0.1, 0.9, 0.9), -42.5, 0.6, -7.2);
-  pushTransformed(wsIron, new THREE.BoxGeometry(0.32, 0.25, 0.28), -43.2, 1.22, -7.0); // Bench vise
+  pushTransformed(wsIron, new THREE.BoxGeometry(0.32, 0.25, 0.28), -43.2, 1.22, -7.0);
   addBoxObstacle(-44.0, -7.2, 3.6, 1.3);
 
-  // Cable spools
   for (const [sx, sz] of [[-35.0, 5.2], [-33.5, -5.6]]) {
     pushTransformed(wsWood, new THREE.CylinderGeometry(0.65, 0.65, 0.08, 22), sx, 0.22, sz);
     pushTransformed(wsWood, new THREE.CylinderGeometry(0.65, 0.65, 0.08, 22), sx, 0.96, sz);
@@ -699,7 +681,7 @@ export function buildHighQualityWorld(scene, renderer, isSoftwareGl) {
     addCircleObstacle(sx, sz, 0.85);
   }
 
-  // Smoldering Burn Barrel outside Workshop Entrance (-29.2, 7.8)
+  // Smoldering Burn Barrel outside Workshop Entrance
   const burnX = -29.2;
   const burnZ = 7.8;
   pushTransformed(wsIron, new THREE.CylinderGeometry(0.42, 0.42, 1.05, 22, 1, true), burnX, 0.58, burnZ);
@@ -723,7 +705,6 @@ export function buildHighQualityWorld(scene, renderer, isSoftwareGl) {
   burnHalo.scale.set(2.3, 2.3, 1);
   scene.add(burnHalo);
 
-  // Zero-cost additive warm ground-light pool under burn barrel (replaces expensive scene-wide PointLight loop)
   const warmPoolMat = new THREE.MeshBasicMaterial({
     map: tex.warmGlow,
     color: 0xff8c38,
@@ -756,7 +737,7 @@ export function buildHighQualityWorld(scene, renderer, isSoftwareGl) {
   addCircleObstacle(-27.1, -9.2, 0.7);
   addProxyBox(-27.1, 1.9, -9.2, 2.1, 1.05, 0.15, 0.28);
 
-  // Rusted Corrugated Shipping Containers in Yard
+  // Shipping Containers (West-South Yard, leaving North-West clear for the Undead House!)
   const addContainer = (cx, cz, rotY, mat) => {
     const grp = new THREE.Group();
     const body = new THREE.Mesh(new THREE.BoxGeometry(2.55, 2.75, 6.2), mat);
@@ -781,11 +762,10 @@ export function buildHighQualityWorld(scene, renderer, isSoftwareGl) {
     addBoxObstacle(cx, cz, 2.7, 6.3, rotY);
     addProxyBox(cx, cy + 1.38, cz, 2.6, 2.8, 6.2, rotY);
   };
-  addContainer(-25.5, -15.5, 0.35, tealMetalMat);
   addContainer(-28.0, 16.5, -0.45, rustedSteelMat);
   addContainer(-53.5, 16.0, 1.2, ochreMetalMat);
+  addContainer(-25.5, 10.5, 0.18, tealMetalMat);
 
-  // Workshop bullet raycast proxies (walls, truck, lathe, workbench, spools, roof slabs)
   addProxyBox(wsX - 10.5, 1.85, wsZ - 5.4, 0.7, 3.6, 6.8);
   addProxyBox(wsX - 10.5, 1.85, wsZ + 5.4, 0.7, 3.6, 6.8);
   addProxyBox(wsX, 0.7, wsZ - 8.6, 21.4, 1.3, 0.65);
@@ -803,20 +783,6 @@ export function buildHighQualityWorld(scene, renderer, isSoftwareGl) {
   addProxyCyl(-33.5, 0.6, -5.6, 0.68, 0.9);
   addProxyCyl(burnX, 0.6, burnZ, 0.45, 1.05);
 
-  // Assemble Workshop Merged Meshes
-  const addMerged = (geos, mat, cast = true, receive = true) => {
-    const merged = mergeGroup(geos);
-    geos.forEach((g) => g.dispose());
-    if (!merged) return null;
-    const mesh = new THREE.Mesh(merged, mat);
-    mesh.castShadow = cast;
-    mesh.receiveShadow = receive;
-    mesh.matrixAutoUpdate = false;
-    mesh.updateMatrix();
-    scene.add(mesh);
-    worldColliders.push(mesh);
-    return mesh;
-  };
   addMerged(wsConcrete, concreteMat);
   addMerged(wsIron, darkIronMat);
   addMerged(wsCorrugated, rustedSteelMat);
@@ -825,26 +791,20 @@ export function buildHighQualityWorld(scene, renderer, isSoftwareGl) {
   addMerged(wsGlass, glassMat, false, false);
 
   // =========================================================
-  // 5. ZONE 2: ANCIENT FOREST TEMPLE COMPLEX (East: x = +45)
+  // 5. ZONE 2: ANCIENT TEMPLE TERRACE, MOONSTONE STAIRS & LANTERNS
   // =========================================================
   const tpStone = [];
-  const tpStucco = [];
-  const tpTile = [];
-  const tpWood = [];
   const tpGold = [];
-  const tpBronze = [];
-
   const tpBaseY = 1.25;
 
   // Raised Carved Stone Terrace (x: 28..62, z: -22..22)
   pushTransformed(tpStone, new THREE.BoxGeometry(34, 1.35, 44), 45, 0.62, 0);
-  // Decorative carved stone coping trim along terrace edges
   pushTransformed(tpStone, new THREE.BoxGeometry(0.6, 0.35, 17.5), 28.1, tpBaseY + 0.15, -13.2);
   pushTransformed(tpStone, new THREE.BoxGeometry(0.6, 0.35, 17.5), 28.1, tpBaseY + 0.15, 13.2);
   addBoxObstacle(28.1, -13.2, 0.9, 17.5);
   addBoxObstacle(28.1, 13.2, 0.9, 17.5);
 
-  // Walkable Carved Stone Steps (x: 21.5..28, z: -4.4..4.4)
+  // Walkable Carved Stone Steps
   const numSteps = 8;
   for (let s = 0; s < numSteps; s++) {
     const stepH = ((s + 1) / numSteps) * tpBaseY;
@@ -852,10 +812,9 @@ export function buildHighQualityWorld(scene, renderer, isSoftwareGl) {
     pushTransformed(tpStone, new THREE.BoxGeometry(0.92, stepH + 0.1, 8.8), stepX, stepH * 0.5 - 0.04, 0);
   }
 
-  // Semicircular Moonstone (Sandakada Pahana) carved entrance disc at foot of steps
+  // Semicircular Moonstone (Sandakada Pahana) at foot of steps
   pushTransformed(tpStone, new THREE.CylinderGeometry(2.6, 2.75, 0.14, 36, 1, false, -Math.PI / 2, Math.PI), 21.3, 0.05, 0, 0, Math.PI, 0);
 
-  // Carved Stone Makara Balustrades & Guardstones (Muragala) flanking stairs
   const balustradeShape = new THREE.Shape();
   balustradeShape.moveTo(0, 0);
   balustradeShape.lineTo(6.6, 0);
@@ -875,202 +834,53 @@ export function buildHighQualityWorld(scene, renderer, isSoftwareGl) {
   addBoxObstacle(24.9, -4.55, 6.8, 0.8);
   addBoxObstacle(24.9, 4.55, 6.8, 0.8);
 
-  // Guardstones with lotus tops
   for (const gz of [-4.55, 4.55]) {
     pushTransformed(tpStone, new THREE.BoxGeometry(0.65, 1.25, 0.55), 21.3, 0.62, gz);
     pushTransformed(tpStone, new THREE.SphereGeometry(0.32, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.65), 21.3, 1.24, gz);
     addCircleObstacle(21.3, gz, 0.6);
   }
 
-  // Main Temple Shrine Pavilion (Vihara Mandiraya) centered at (x = 46, z = -4.5)
-  const shX = 46.5;
-  const shZ = -4.5;
-  // Stepped shrine plinth
-  pushTransformed(tpStone, new THREE.BoxGeometry(15.2, 0.42, 13.6), shX, tpBaseY + 0.21, shZ);
-  pushTransformed(tpStone, new THREE.BoxGeometry(14.4, 0.25, 12.8), shX, tpBaseY + 0.52, shZ);
-  const shFloorY = tpBaseY + 0.64;
-
-  // Inner Sanctum Walls (back + sides, open front colonnade facing West toward stairs)
-  pushTransformed(tpStucco, new THREE.BoxGeometry(0.55, 4.1, 10.6), shX + 5.8, shFloorY + 2.05, shZ);
-  pushTransformed(tpStucco, new THREE.BoxGeometry(7.2, 4.1, 0.55), shX + 2.3, shFloorY + 2.05, shZ - 5.1);
-  pushTransformed(tpStucco, new THREE.BoxGeometry(7.2, 4.1, 0.55), shX + 2.3, shFloorY + 2.05, shZ + 5.1);
-  addBoxObstacle(shX + 5.8, shZ, 0.85, 10.8);
-  addBoxObstacle(shX + 2.3, shZ - 5.1, 7.2, 0.85);
-  addBoxObstacle(shX + 2.3, shZ + 5.1, 7.2, 0.85);
-
-  // Turned Carved Timber Columns (LatheGeometry with base, shaft, & bracket capital)
-  const colProfile = [
-    new THREE.Vector2(0.0, 0.0),
-    new THREE.Vector2(0.34, 0.0),
-    new THREE.Vector2(0.34, 0.22),
-    new THREE.Vector2(0.24, 0.34),
-    new THREE.Vector2(0.21, 1.8),
-    new THREE.Vector2(0.18, 3.65),
-    new THREE.Vector2(0.28, 3.82),
-    new THREE.Vector2(0.36, 4.05),
-    new THREE.Vector2(0.0, 4.05)
-  ];
-  const templeColGeo = new THREE.LatheGeometry(colProfile, 20);
-  const colPositions = [
-    [shX - 6.2, shZ - 5.1], [shX - 6.2, shZ - 1.9], [shX - 6.2, shZ + 1.9], [shX - 6.2, shZ + 5.1],
-    [shX - 2.2, shZ - 5.1], [shX - 2.2, shZ + 5.1]
-  ];
-  for (const [cx, cz] of colPositions) {
-    pushTransformed(tpWood, templeColGeo, cx, shFloorY, cz);
-    addCircleObstacle(cx, cz, 0.42);
-  }
-  templeColGeo.dispose();
-
-  // Ornate Timber Roof Beams & Two-Tiered Curved Kandyan Clay-Tile Hipped Roof
-  pushTransformed(tpWood, new THREE.BoxGeometry(14.6, 0.35, 12.6), shX, shFloorY + 4.12, shZ);
-
-  function addCurvedHippedRoofTier(cx, cy, cz, w, d, h, eaveCurl = 0.38) {
-    // Build smooth curved 4-sided pitched roof with upturned eaves (ZERO low-poly flat pyramids!)
-    const segs = 12;
-    const hw = w * 0.5;
-    const hd = d * 0.5;
-    const sides = [
-      [new THREE.Vector3(-hw, 0, -hd), new THREE.Vector3(hw, 0, -hd), new THREE.Vector3(-hw * 0.32, h, -hd * 0.32), new THREE.Vector3(hw * 0.32, h, -hd * 0.32)],
-      [new THREE.Vector3(hw, 0, -hd), new THREE.Vector3(hw, 0, hd), new THREE.Vector3(hw * 0.32, h, -hd * 0.32), new THREE.Vector3(hw * 0.32, h, hd * 0.32)],
-      [new THREE.Vector3(hw, 0, hd), new THREE.Vector3(-hw, 0, hd), new THREE.Vector3(hw * 0.32, h, hd * 0.32), new THREE.Vector3(-hw * 0.32, h, hd * 0.32)],
-      [new THREE.Vector3(-hw, 0, hd), new THREE.Vector3(-hw, 0, -hd), new THREE.Vector3(-hw * 0.32, h, hd * 0.32), new THREE.Vector3(-hw * 0.32, h, -hd * 0.32)]
-    ];
-    for (const [b0, b1, t0, t1] of sides) {
-      const g = new THREE.PlaneGeometry(1, 1, segs, segs);
-      const pos = g.attributes.position;
-      const uv = g.attributes.uv;
-      for (let i = 0; i < pos.count; i++) {
-        const u = uv.getX(i);
-        const v = uv.getY(i);
-        const bot = new THREE.Vector3().lerpVectors(b0, b1, u);
-        const top = new THREE.Vector3().lerpVectors(t0, t1, u);
-        const p = new THREE.Vector3().lerpVectors(bot, top, v);
-        // Concave traditional roof sag + upturned corner eaves
-        const sag = -Math.sin(v * Math.PI) * 0.32;
-        const cornerFlare = Math.pow(Math.abs(u - 0.5) * 2, 2) * (1 - v) * eaveCurl;
-        p.y += sag + cornerFlare;
-        pos.setXYZ(i, p.x, p.y, p.z);
-        uv.setXY(i, u * 3.5, v * 2.2);
-      }
-      g.computeVertexNormals();
-      pushTransformed(tpTile, g, cx, cy, cz);
-      g.dispose();
-    }
-  }
-  addCurvedHippedRoofTier(shX, shFloorY + 4.18, shZ, 16.6, 14.8, 2.35, 0.45);
-  pushTransformed(tpWood, new THREE.BoxGeometry(7.8, 1.0, 6.8), shX, shFloorY + 6.45, shZ);
-  addCurvedHippedRoofTier(shX, shFloorY + 6.85, shZ, 9.6, 8.4, 2.25, 0.36);
-
-  // Gilded Brass Finial (Kotha) atop Shrine Roof
-  const finialGeo = new THREE.LatheGeometry([
+  // Carved Stone Lotus Pedestal on Terrace for the Real Buddha Statue GLB (at x = 35.5, z = 9.5)
+  const buddhaTerraceX = 35.5;
+  const buddhaTerraceZ = 9.5;
+  pushTransformed(tpStone, new THREE.BoxGeometry(4.4, 0.48, 4.4), buddhaTerraceX, tpBaseY + 0.24, buddhaTerraceZ);
+  pushTransformed(tpStone, new THREE.CylinderGeometry(1.75, 2.05, 0.42, 24), buddhaTerraceX, tpBaseY + 0.68, buddhaTerraceZ);
+  const lotusPlinthGeo = new THREE.LatheGeometry([
     new THREE.Vector2(0, 0),
-    new THREE.Vector2(0.32, 0.05),
-    new THREE.Vector2(0.18, 0.35),
-    new THREE.Vector2(0.28, 0.55),
-    new THREE.Vector2(0.1, 1.05),
-    new THREE.Vector2(0.01, 1.55)
-  ], 24);
-  pushTransformed(tpGold, finialGeo, shX, shFloorY + 9.05, shZ);
-  finialGeo.dispose();
+    new THREE.Vector2(1.42, 0.05),
+    new THREE.Vector2(1.08, 0.22),
+    new THREE.Vector2(1.36, 0.44),
+    new THREE.Vector2(1.24, 0.52),
+    new THREE.Vector2(0, 0.52)
+  ], 28);
+  pushTransformed(tpGold, lotusPlinthGeo, buddhaTerraceX, tpBaseY + 0.88, buddhaTerraceZ);
+  addBoxObstacle(buddhaTerraceX, buddhaTerraceZ, 4.5, 4.5);
+  addProxyBox(buddhaTerraceX, tpBaseY + 0.5, buddhaTerraceZ, 4.4, 1.1, 4.4);
 
-  // Sacred Interior Altar & Sculpted Lotus Pedestal + Statue Silhouette + Halo
-  const altX = shX + 3.4;
-  pushTransformed(tpStone, new THREE.BoxGeometry(2.6, 1.1, 4.2), altX, shFloorY + 0.55, shZ);
-  addBoxObstacle(altX, shZ, 2.8, 4.4);
+  // Second Stone Lotus Pedestal inside North Ruin Sanctuary (at x = 0, z = -42.5)
+  const northBuddhaX = 0;
+  const northBuddhaZ = -42.5;
+  const northBuddhaGroundY = getTerrainHeight(northBuddhaX, northBuddhaZ);
+  pushTransformed(tpStone, new THREE.CylinderGeometry(2.15, 2.45, 0.55, 24), northBuddhaX, northBuddhaGroundY + 0.27, northBuddhaZ);
+  pushTransformed(tpGold, lotusPlinthGeo, northBuddhaX, northBuddhaGroundY + 0.54, northBuddhaZ);
+  lotusPlinthGeo.dispose();
+  addCircleObstacle(northBuddhaX, northBuddhaZ, 2.4);
+  addProxyCyl(northBuddhaX, northBuddhaGroundY + 0.45, northBuddhaZ, 2.3, 0.9);
 
-  const lotusGeo = new THREE.LatheGeometry([
-    new THREE.Vector2(0, 0),
-    new THREE.Vector2(0.95, 0.05),
-    new THREE.Vector2(0.72, 0.25),
-    new THREE.Vector2(0.92, 0.48),
-    new THREE.Vector2(0.84, 0.55),
-    new THREE.Vector2(0, 0.55)
-  ], 32);
-  pushTransformed(tpGold, lotusGeo, altX, shFloorY + 1.1, shZ);
-  lotusGeo.dispose();
-
-  // Serene Seated Statue (smooth high-segment sculpted forms)
-  const stY = shFloorY + 1.65;
-  pushTransformed(tpBronze, new THREE.CylinderGeometry(0.75, 0.92, 0.42, 28), altX, stY + 0.2, shZ); // Crossed base
-  pushTransformed(tpBronze, new THREE.LatheGeometry([
-    new THREE.Vector2(0.48, 0),
-    new THREE.Vector2(0.42, 0.5),
-    new THREE.Vector2(0.46, 0.95),
-    new THREE.Vector2(0.18, 1.15),
-    new THREE.Vector2(0, 1.15)
-  ], 28), altX, stY + 0.35, shZ); // Torso & shoulders
-  pushTransformed(tpBronze, new THREE.SphereGeometry(0.24, 24, 20), altX, stY + 1.68, shZ); // Head
-  pushTransformed(tpBronze, new THREE.SphereGeometry(0.11, 16, 12), altX, stY + 1.92, shZ); // Ushnisha
-  // Radiating Golden Halo (Aureole)
-  pushTransformed(tpGold, new THREE.TorusGeometry(0.72, 0.045, 16, 40), altX + 0.35, stY + 1.55, shZ, 0, Math.PI / 2, 0);
-
-  // Brass Oil Lamps (Pahana) with warm flickering flame light
-  const lampStandGeo = new THREE.LatheGeometry([
-    new THREE.Vector2(0, 0),
-    new THREE.Vector2(0.28, 0),
-    new THREE.Vector2(0.08, 0.15),
-    new THREE.Vector2(0.05, 0.95),
-    new THREE.Vector2(0.26, 1.08),
-    new THREE.Vector2(0.28, 1.14),
-    new THREE.Vector2(0.04, 1.14),
-    new THREE.Vector2(0.03, 1.42),
-    new THREE.Vector2(0, 1.46)
-  ], 20);
-  const lampHalos = [];
-  for (const lz of [-2.4, 2.4]) {
-    const lx = shX - 1.5;
-    pushTransformed(tpGold, lampStandGeo, lx, shFloorY, shZ + lz);
-    addCircleObstacle(lx, shZ + lz, 0.4);
-    const flame = new THREE.Mesh(
-      new THREE.SphereGeometry(0.09, 8, 6),
-      new THREE.MeshBasicMaterial({ color: 0xffd27a })
-    );
-    flame.position.set(lx, shFloorY + 1.18, shZ + lz);
-    scene.add(flame);
-    const halo = new THREE.Sprite(glowSpriteMat);
-    halo.position.set(lx, shFloorY + 1.22, shZ + lz);
-    halo.scale.set(1.25, 1.25, 1);
-    scene.add(halo);
-    lampHalos.push(halo);
-  }
-  lampStandGeo.dispose();
-
-  // Zero-cost additive warm sanctuary floor glow pool inside temple shrine
-  const shrinePool = new THREE.Mesh(new THREE.PlaneGeometry(9.5, 9.5), warmPoolMat);
+  // Warm sanctuary glow pool beneath Terrace Buddha & Temple Courtyard
+  const shrinePool = new THREE.Mesh(new THREE.PlaneGeometry(11.5, 11.5), warmPoolMat);
   shrinePool.rotation.x = -Math.PI / 2;
-  shrinePool.position.set(shX - 0.8, shFloorY + 0.04, shZ);
+  shrinePool.position.set(buddhaTerraceX, tpBaseY + 0.06, buddhaTerraceZ);
   scene.add(shrinePool);
 
-  // Whitewashed & Moss-Streaked Stupa / Dagaba (Chaitya) at (x = 44, z = +11.5)
-  const stuX = 44.5;
-  const stuZ = 11.5;
-  pushTransformed(tpStucco, new THREE.CylinderGeometry(5.6, 5.9, 0.55, 48), stuX, tpBaseY + 0.27, stuZ);
-  pushTransformed(tpStucco, new THREE.CylinderGeometry(5.0, 5.2, 0.5, 48), stuX, tpBaseY + 0.78, stuZ);
-  pushTransformed(tpStucco, new THREE.CylinderGeometry(4.4, 4.6, 0.45, 48), stuX, tpBaseY + 1.24, stuZ);
-  const domePts = [];
-  for (let i = 0; i <= 20; i++) {
-    const t = i / 20;
-    const angle = t * Math.PI * 0.52;
-    const r = Math.cos(angle) * 4.25;
-    const y = Math.sin(angle) * 4.55;
-    domePts.push(new THREE.Vector2(Math.max(0.05, r), y));
-  }
-  domePts.push(new THREE.Vector2(0, 4.6));
-  const domeGeo = new THREE.LatheGeometry(domePts, 48);
-  pushTransformed(tpStucco, domeGeo, stuX, tpBaseY + 1.45, stuZ);
-  domeGeo.dispose();
-  pushTransformed(tpStucco, new THREE.BoxGeometry(2.1, 0.95, 2.1), stuX, tpBaseY + 6.15, stuZ);
-  pushTransformed(tpStucco, new THREE.CylinderGeometry(0.65, 0.72, 0.65, 24), stuX, tpBaseY + 6.9, stuZ);
-  const spirePts = [
-    new THREE.Vector2(0.75, 0),
-    new THREE.Vector2(0.12, 2.6),
-    new THREE.Vector2(0.02, 3.2)
+  // Carved Stone Lanterns (Pahan Kanu) along path to Temple Stairs & North Sanctuary Trail
+  const lampHalos = [];
+  const lanternCoords = [
+    [15.5, -4.6], [15.5, 4.6], [19.8, -5.0], [19.8, 5.0],
+    [-4.2, -25.0], [4.2, -25.0], [-4.4, -34.5], [4.4, -34.5],
+    [-33.5, -10.2] // porch lantern outside Undead House
   ];
-  pushTransformed(tpGold, new THREE.LatheGeometry(spirePts, 28), stuX, tpBaseY + 7.2, stuZ);
-  addCircleObstacle(stuX, stuZ, 5.8);
-
-  // Carved Stone Lanterns (Pahan Kanu) along path to Temple Stairs
-  for (const [lx, lz] of [[15.5, -4.6], [15.5, 4.6], [19.8, -5.0], [19.8, 5.0]]) {
+  for (const [lx, lz] of lanternCoords) {
     const ly = getTerrainHeight(lx, lz);
     pushTransformed(tpStone, new THREE.BoxGeometry(0.65, 0.25, 0.65), lx, ly + 0.12, lz);
     pushTransformed(tpStone, new THREE.CylinderGeometry(0.16, 0.22, 1.35, 14), lx, ly + 0.9, lz);
@@ -1086,31 +896,19 @@ export function buildHighQualityWorld(scene, renderer, isSoftwareGl) {
     lHalo.position.set(lx, ly + 1.84, lz);
     lHalo.scale.set(1.4, 1.4, 1);
     scene.add(lHalo);
+    lampHalos.push(lHalo);
     addCircleObstacle(lx, lz, 0.45);
     addProxyBox(lx, ly + 1.1, lz, 0.65, 2.2, 0.65);
   }
 
-  // Temple bullet proxies (terrace, stairs, walls, columns, roof, altar, stupa)
   addProxyBox(45, 0.62, 0, 34, 1.35, 44);
   addProxyBox(24.8, 0.58, 0, 6.4, 1.15, 8.8);
-  addProxyBox(shX + 5.8, shFloorY + 2.05, shZ, 0.65, 4.1, 10.6);
-  addProxyBox(shX + 2.3, shFloorY + 2.05, shZ - 5.1, 7.2, 4.1, 0.65);
-  addProxyBox(shX + 2.3, shFloorY + 2.05, shZ + 5.1, 7.2, 4.1, 0.65);
-  for (const [cx, cz] of colPositions) addProxyCyl(cx, shFloorY + 2.0, cz, 0.3, 4.1);
-  addProxyBox(shX, shFloorY + 5.3, shZ, 16.0, 2.3, 14.2);
-  addProxyBox(altX, shFloorY + 0.55, shZ, 2.6, 1.1, 4.2);
-  addProxyCyl(stuX, tpBaseY + 3.2, stuZ, 4.8, 5.2);
-  addProxyCyl(34.5, tpBaseY + 0.47, 12.5, 3.1, 0.95);
 
   addMerged(tpStone, templeStoneMat);
-  addMerged(tpStucco, whiteStuccoMat);
-  addMerged(tpTile, clayTileMat);
-  addMerged(tpWood, woodMat);
   addMerged(tpGold, goldMat);
-  addMerged(tpBronze, bronzeMat);
 
   // =========================================================
-  // 6. CROSSROADS TACTICAL COVER (Sandbags & Crates)
+  // 6. CROSSROADS TACTICAL COVER & MOSSY GRANITE BOULDERS (ගල්)
   // =========================================================
   const coverWood = [];
   const coverStone = [];
@@ -1136,270 +934,43 @@ export function buildHighQualityWorld(scene, renderer, isSoftwareGl) {
   addMerged(coverWood, woodMat);
   addMerged(coverStone, concreteMat);
 
-  // =========================================================
-  // 7. ZONE 3: LUSH NON-LOW-POLY FOREST & UNDERGROWTH
-  // =========================================================
-  // Sacred Bodhi Tree on Temple Terrace (x = 34.5, z = +12.5)
-  const bodhiX = 34.5;
-  const bodhiZ = 12.5;
-  const bodhiWallParts = [];
-  pushTransformed(bodhiWallParts, new THREE.CylinderGeometry(3.0, 3.2, 0.95, 8), bodhiX, tpBaseY + 0.47, bodhiZ);
-  addMerged(bodhiWallParts, templeStoneMat);
-  addCircleObstacle(bodhiX, bodhiZ, 3.2);
-
-  // Build Curved Organic Tree Archetypes (TubeGeometry trunks + branching limbs + Instanced leaf cards!)
-  const barkGeos = [];
-  const leafInstances = [];
   const rng = seededRand(2026);
-
-  function buildOrganicTree(tx, tz, baseY, scale = 1.0, spreadFactor = 1.0, isSacred = false) {
-    const h = (7.2 + rng() * 4.5) * scale;
-    const leanX = (rng() - 0.5) * 1.4 * scale;
-    const leanZ = (rng() - 0.5) * 1.4 * scale;
-
-    // Main curved trunk
-    const trunkPts = [
-      new THREE.Vector3(tx, baseY - 0.15, tz),
-      new THREE.Vector3(tx + leanX * 0.25, baseY + h * 0.28, tz + leanZ * 0.25),
-      new THREE.Vector3(tx + leanX * 0.65, baseY + h * 0.58, tz + leanZ * 0.65),
-      new THREE.Vector3(tx + leanX, baseY + h * 0.88, tz + leanZ)
-    ];
-    const rBase = (0.36 + rng() * 0.16) * scale * (isSacred ? 1.45 : 1.0);
-    barkGeos.push(createTaperedBranch(trunkPts, rBase, rBase * 0.28, 8, 6));
-
-    // Buttress roots flaring out at base
-    const rootCount = isSacred ? 4 : 3;
-    for (let r = 0; r < rootCount; r++) {
-      const ang = (r / rootCount) * Math.PI * 2 + rng() * 0.6;
-      const rootPts = [
-        new THREE.Vector3(tx + Math.cos(ang) * rBase * 0.4, baseY + 0.95 * scale, tz + Math.sin(ang) * rBase * 0.4),
-        new THREE.Vector3(tx + Math.cos(ang) * rBase * 1.5, baseY + 0.25 * scale, tz + Math.sin(ang) * rBase * 1.5),
-        new THREE.Vector3(tx + Math.cos(ang) * rBase * 2.4, baseY - 0.1, tz + Math.sin(ang) * rBase * 2.4)
-      ];
-      barkGeos.push(createTaperedBranch(rootPts, rBase * 0.45, rBase * 0.1, 4, 5));
-    }
-
-    // Primary & secondary spreading limbs + fuller botanical leaf clusters (50% fewer cards, same canopy volume)
-    const branchCount = isSacred ? 5 : 4;
-    for (let b = 0; b < branchCount; b++) {
-      const tJoin = 0.48 + (b / branchCount) * 0.42;
-      const startPt = new THREE.Vector3().lerpVectors(trunkPts[1], trunkPts[3], tJoin);
-      const bAng = (b / branchCount) * Math.PI * 2 + rng() * 0.85;
-      const bLen = (2.6 + rng() * 2.2) * scale * spreadFactor;
-      const bRise = (1.2 + rng() * 1.8) * scale;
-
-      const midPt = new THREE.Vector3(
-        startPt.x + Math.cos(bAng) * bLen * 0.55,
-        startPt.y + bRise * 0.6,
-        startPt.z + Math.sin(bAng) * bLen * 0.55
-      );
-      const endPt = new THREE.Vector3(
-        startPt.x + Math.cos(bAng) * bLen,
-        startPt.y + bRise,
-        startPt.z + Math.sin(bAng) * bLen
-      );
-      barkGeos.push(createTaperedBranch([startPt, midPt, endPt], rBase * 0.36, rBase * 0.08, 5, 5));
-
-      const clusterCount = isSacred ? 4 : 3;
-      for (let c = 0; c < clusterCount; c++) {
-        const cPos = new THREE.Vector3().lerpVectors(midPt, endPt, 0.38 + (c / clusterCount) * 0.72);
-        cPos.x += (rng() - 0.5) * 1.8 * scale;
-        cPos.y += (rng() - 0.35) * 1.2 * scale;
-        cPos.z += (rng() - 0.5) * 1.8 * scale;
-        leafInstances.push({
-          pos: cPos,
-          rotY: rng() * Math.PI * 2,
-          rotX: (rng() - 0.5) * 0.45,
-          scale: (1.18 + rng() * 0.65) * scale,
-          isSacred
-        });
-      }
-    }
-
-    // Crown leaf clusters
-    for (let c = 0; c < (isSacred ? 5 : 3); c++) {
-      leafInstances.push({
-        pos: new THREE.Vector3(
-          trunkPts[3].x + (rng() - 0.5) * 2.2 * scale,
-          trunkPts[3].y + (rng() * 1.5) * scale,
-          trunkPts[3].z + (rng() - 0.5) * 2.2 * scale
-        ),
-        rotY: rng() * Math.PI * 2,
-        rotX: (rng() - 0.5) * 0.4,
-        scale: (1.28 + rng() * 0.6) * scale,
-        isSacred
-      });
-    }
-  }
-
-  // Place Sacred Bodhi Tree
-  buildOrganicTree(bodhiX, bodhiZ, tpBaseY + 0.85, 1.25, 1.35, true);
-
-  // Place 115+ Forest Trees across the Forest Sector, North/South Woods, and Perimeter Hills
-  const treeCoords = [];
-  for (let attempt = 0; attempt < 420 && treeCoords.length < 120; attempt++) {
-    const ang = rng() * Math.PI * 2;
-    const dist = 22 + rng() * 88;
-    const tx = Math.cos(ang) * dist;
-    const tz = Math.sin(ang) * dist;
-
-    // Keep clear of main roads, center plaza, workshop pad, and temple terrace
-    if (Math.abs(tz) < 6.8 && tx > -32 && tx < 29) continue;
-    if (Math.abs(tx) < 6.5 && Math.abs(tz) < 30) continue;
-    if (tx > -58 && tx < -20 && Math.abs(tz) < 23) continue; // Workshop zone
-    if (tx > 21 && tx < 65 && Math.abs(tz) < 24) continue;  // Temple terrace
-
-    // Bias denser trees toward the Forest Quadrant (North-East, North, South, South-East)
-    if (tx < -10 && dist < 52 && rng() < 0.65) continue;
-
-    // Ensure spacing between trunks
-    let tooClose = false;
-    for (const prev of treeCoords) {
-      if ((prev.x - tx) ** 2 + (prev.z - tz) ** 2 < 34) {
-        tooClose = true;
-        break;
-      }
-    }
-    if (tooClose) continue;
-
-    const ty = getTerrainHeight(tx, tz);
-    const scale = 0.85 + rng() * 0.65;
-    treeCoords.push({ x: tx, z: tz, y: ty, scale });
-    buildOrganicTree(tx, tz, ty, scale, 0.9 + rng() * 0.35, false);
-
-    if (dist < 78) {
-      addCircleObstacle(tx, tz, 0.55 * scale);
-      addProxyCyl(tx, ty + 3.0 * scale, tz, 0.5 * scale, 6.0 * scale);
-    }
-  }
-
-  // Merge all Forest Trunks & Limbs into a single mesh (canopyShadowMesh handles forest shadows at 0 GPU shadow cost)
-  addMerged(barkGeos, barkMat, false, true);
-
-  // Pre-baked Dappled Ground Canopy Shadows under every tree (zero runtime shadow-map cost!)
-  const canopyList = [{ x: bodhiX, z: bodhiZ, y: tpBaseY + 0.1, scale: 1.55 }, ...treeCoords];
-  const canopyGeo = new THREE.PlaneGeometry(1, 1);
-  canopyGeo.rotateX(-Math.PI / 2);
-  const canopyMat = new THREE.MeshBasicMaterial({
-    map: tex.canopyShadow,
-    transparent: true,
-    depthWrite: false,
-    polygonOffset: true,
-    polygonOffsetFactor: -2,
-    polygonOffsetUnits: -2
-  });
-  const canopyShadowMesh = new THREE.InstancedMesh(canopyGeo, canopyMat, canopyList.length);
-  const cDummy = new THREE.Object3D();
-  const nVec = new THREE.Vector3();
-  const upVec = new THREE.Vector3(0, 1, 0);
-  for (let i = 0; i < canopyList.length; i++) {
-    const t = canopyList[i];
-    const h0 = t.y !== undefined ? t.y : getTerrainHeight(t.x, t.z);
-    const hx = getTerrainHeight(t.x + 1.0, t.z);
-    const hz = getTerrainHeight(t.x, t.z + 1.0);
-    nVec.set(h0 - hx, 1.0, h0 - hz).normalize();
-    cDummy.position.set(t.x, h0 + 0.04, t.z);
-    cDummy.quaternion.setFromUnitVectors(upVec, nVec);
-    cDummy.rotateY(i * 1.1);
-    const dia = (8.8 + (i % 3) * 1.4) * (t.scale || 1.0);
-    cDummy.scale.set(dia, 1, dia);
-    cDummy.updateMatrix();
-    canopyShadowMesh.setMatrixAt(i, cDummy.matrix);
-  }
-  canopyShadowMesh.instanceMatrix.needsUpdate = true;
-  canopyShadowMesh.matrixAutoUpdate = false;
-  canopyShadowMesh.updateMatrix();
-  scene.add(canopyShadowMesh);
-
-  // Instanced Botanical Foliage Cards with Wind-Sway GLSL Shader (`onBeforeCompile`)
-  const windUniform = { uTime: { value: 0 } };
-  animatedShaderUniforms.push(windUniform);
-
-  const leafMat = new THREE.MeshStandardMaterial({
-    map: tex.leafCluster,
-    alphaTest: 0.42,
-    side: THREE.DoubleSide,
-    roughness: 0.72,
-    metalness: 0.02
-  });
-  leafMat.onBeforeCompile = (shader) => {
-    shader.uniforms.uTime = windUniform.uTime;
-    shader.vertexShader = 'uniform float uTime;\n' + shader.vertexShader;
-    shader.vertexShader = shader.vertexShader.replace(
-      '#include <begin_vertex>',
-      `
-      #include <begin_vertex>
-      vec4 instWp = instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0);
-      float sway = sin(uTime * 1.65 + instWp.x * 0.27 + instWp.z * 0.23) * 0.14;
-      transformed.x += sway * max(0.0, transformed.y + 1.0);
-      transformed.z += cos(uTime * 1.25 + instWp.z * 0.31) * 0.09 * max(0.0, transformed.y + 1.0);
-      `
-    );
-  };
-
-  const leafGeo = createBotanicalClusterGeometry(2.9, 2.6);
-  const leafInstMesh = new THREE.InstancedMesh(leafGeo, leafMat, leafInstances.length);
-  leafInstMesh.castShadow = false; // Pre-baked canopyShadowMesh handles ground shade cleanly at 0 GPU shadow cost!
-  leafInstMesh.receiveShadow = false;
-
   const dummy = new THREE.Object3D();
-  const cLeaf = new THREE.Color();
-  for (let i = 0; i < leafInstances.length; i++) {
-    const inst = leafInstances[i];
-    dummy.position.copy(inst.pos);
-    dummy.rotation.set(inst.rotX, inst.rotY, 0);
-    dummy.scale.setScalar(inst.scale);
-    dummy.updateMatrix();
-    leafInstMesh.setMatrixAt(i, dummy.matrix);
+  const cTint = new THREE.Color();
 
-    if (inst.isSacred) {
-      cLeaf.setHSL(0.24 + rng() * 0.05, 0.58, 0.42 + rng() * 0.16);
-    } else {
-      cLeaf.setHSL(0.26 + rng() * 0.07, 0.48 + rng() * 0.15, 0.34 + rng() * 0.18);
-    }
-    leafInstMesh.setColorAt(i, cLeaf);
-  }
-  leafInstMesh.instanceMatrix.needsUpdate = true;
-  if (leafInstMesh.instanceColor) leafInstMesh.instanceColor.needsUpdate = true;
-  leafInstMesh.computeBoundingSphere();
-  leafInstMesh.matrixAutoUpdate = false;
-  leafInstMesh.updateMatrix();
-  scene.add(leafInstMesh);
-
-  // =========================================================
-  // 8. INSTANCED SMOOTH MOSSY BOULDERS & FOREST UNDERGROWTH
-  // =========================================================
+  // Instanced Mossy Granite Boulders across forest ridges, ruins, & clearings
   const boulderGeo = createSmoothBoulderGeometry();
-  const boulderCount = 64;
+  const boulderCount = 44;
   const boulderMesh = new THREE.InstancedMesh(boulderGeo, templeStoneMat, boulderCount);
   boulderMesh.castShadow = false;
   boulderMesh.receiveShadow = true;
 
   let bIdx = 0;
-  for (let attempt = 0; attempt < 300 && bIdx < boulderCount; attempt++) {
+  for (let attempt = 0; attempt < 340 && bIdx < boulderCount; attempt++) {
     const ang = rng() * Math.PI * 2;
-    const dist = 16 + rng() * 68;
+    const dist = 15 + rng() * 68;
     const bx = Math.cos(ang) * dist;
     const bz = Math.sin(ang) * dist;
-    if (Math.abs(bz) < 6.2 && bx > -32 && bx < 29) continue;
-    if (Math.abs(bx) < 6.0 && Math.abs(bz) < 28) continue;
-    if (bx > -56 && bx < -22 && Math.abs(bz) < 21) continue;
-    if (bx > 22 && bx < 64 && Math.abs(bz) < 23) continue;
+    if (Math.abs(bz) < 6.4 && bx > -32 && bx < 29) continue;
+    if (Math.abs(bx) < 6.0 && Math.abs(bz) < 46) continue;
+    if (bx > -58 && bx < -20 && Math.abs(bz) < 23) continue;
+    if (bx > 21 && bx < 64 && Math.abs(bz) < 24) continue;
+    if (Math.hypot(bx + 24, bz - 33) < 6.5) continue;
 
     const by = getTerrainHeight(bx, bz);
-    const sx = 0.65 + rng() * 1.45;
-    const sy = 0.55 + rng() * 1.1;
-    const sz = 0.65 + rng() * 1.45;
-    dummy.position.set(bx, by + sy * 0.32, bz);
-    dummy.rotation.set(rng() * 0.3, rng() * Math.PI * 2, rng() * 0.3);
+    const sx = 0.72 + rng() * 1.45;
+    const sy = 0.58 + rng() * 1.15;
+    const sz = 0.72 + rng() * 1.45;
+    dummy.position.set(bx, by + sy * 0.28, bz);
+    dummy.rotation.set(rng() * 0.35, rng() * Math.PI * 2, rng() * 0.35);
     dummy.scale.set(sx, sy, sz);
     dummy.updateMatrix();
     boulderMesh.setMatrixAt(bIdx, dummy.matrix);
 
-    cLeaf.setScalar(0.75 + rng() * 0.35);
-    boulderMesh.setColorAt(bIdx, cLeaf);
+    cTint.setRGB(0.68 + rng() * 0.28, 0.72 + rng() * 0.26, 0.64 + rng() * 0.26);
+    boulderMesh.setColorAt(bIdx, cTint);
     addCircleObstacle(bx, bz, Math.max(sx, sz) * 0.85);
-    addProxyBox(bx, by + sy * 0.32, bz, sx * 1.6, sy * 1.2, sz * 1.6);
+    addProxyBox(bx, by + sy * 0.28, bz, sx * 1.55, sy * 1.2, sz * 1.55);
     bIdx++;
   }
   boulderMesh.count = bIdx;
@@ -1411,84 +982,1014 @@ export function buildHighQualityWorld(scene, renderer, isSoftwareGl) {
   scene.add(boulderMesh);
   worldColliders.push(boulderMesh);
 
-  // Merge all static bullet proxy boxes/cylinders into a single fast invisible mesh (total 2 raycast objects!)
-  const staticProxyGeo = mergeGroup(bulletProxyGeos);
-  bulletProxyGeos.forEach((g) => g.dispose());
-  const bulletColliders = [terrainProxyMesh];
-  if (staticProxyGeo) {
-    const staticProxyMesh = new THREE.Mesh(staticProxyGeo, new THREE.MeshBasicMaterial());
-    staticProxyMesh.updateMatrixWorld(true);
-    bulletColliders.push(staticProxyMesh);
-  }
+  // =========================================================
+  // 7. PRE-BAKED CANOPY SHADOWS & SHARED WIND UNIFORM
+  // =========================================================
+  const windUniform = { uTime: { value: 0 }, uCamPos: { value: new THREE.Vector3() } };
+  animatedShaderUniforms.push(windUniform);
 
-  // Instanced Forest Grass & Fern Tufts with Wind-Sway (650 lush 2-plane tufts in playable ring)
-  const grassGeo = createGrassTuftGeometry(1.35, 0.98);
-  const grassMat = new THREE.MeshStandardMaterial({
-    map: tex.grassTuft,
-    alphaTest: 0.38,
-    side: THREE.DoubleSide,
-    roughness: 0.82,
-    metalness: 0.0
+  const canopyGeo = new THREE.PlaneGeometry(1, 1);
+  canopyGeo.rotateX(-Math.PI / 2);
+  const canopyMat = new THREE.MeshBasicMaterial({
+    map: tex.canopyShadow,
+    transparent: true,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2
   });
-  grassMat.onBeforeCompile = (shader) => {
-    shader.uniforms.uTime = windUniform.uTime;
-    shader.vertexShader = 'uniform float uTime;\n' + shader.vertexShader;
-    shader.vertexShader = shader.vertexShader.replace(
-      '#include <begin_vertex>',
-      `
-      #include <begin_vertex>
-      vec4 instWp = instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0);
-      float w = sin(uTime * 2.2 + instWp.x * 0.4 + instWp.z * 0.35) * 0.16;
-      transformed.x += w * clamp(position.y, 0.0, 1.0);
-      `
-    );
+
+  // =========================================================
+  // 8. LIBRARY 3D ASSET LOADER & REBUILT ENVIRONMENT BUILDER
+  // =========================================================
+  const PROPS_LIB = {
+    temple: './library/props/Stylized_Low_Poly_Ancient_Temple___Game_Ready_with_LODs/temple.glb',
+    undeadHouse: './library/props/RTS_Undead_House_Lv2/rts_undead_house_lv2_proto_series.glb',
+    buddha: './library/props/STATUE_OF_BUDDHA/theappxr_Statua_Budda_NODRACO_standard.glb',
+    spaceship: './library/props/Low/low_poly_sci_fi_spaceship.glb',
+    treeFan1: './library/props/FantasyAssets/fantasyassets_vol3_trees_and_bushes_1.glb',
+    treeFan2: './library/props/FantasyAssets/fantasyassets_vol3_trees_and_bushes_2.glb',
+    treeFan3: './library/props/FantasyAssets/fantasyassets_vol3_trees_and_bushes_3.glb',
+    bushFan5: './library/props/FantasyAssets/fantasyassets_vol3_trees_and_bushes_5.glb',
+    bushFan6: './library/props/FantasyAssets/fantasyassets_vol3_trees_and_bushes_6.glb',
+    treePoplar: './library/props/Fall_Grijze_Populier_Tree_2K/fall_grijze_populier_tree_2k.glb',
+    treePineScan: './library/props/Lowpoly_Scan_Trees_Pack_Part_2__Pine_w__Graffiti/lowpoly_scan_trees_pack_part_2_pine_w_graffiti.glb',
+    treesWeb6: './library/props/Low_poly_trees__flowers_and_grass/low_poly_trees_flowers_and_grass_web_6.glb',
+    treeFree1: './library/props/Low_Poly_Trees_Free/low_poly_trees_free_1.glb',
+    treeFree2: './library/props/Low_Poly_Trees_Free/low_poly_trees_free_2.glb',
+    treeFree3: './library/props/Low_Poly_Trees_Free/low_poly_trees_free_3.glb',
+    treeStump: './library/props/Tree_Stump/tree_stump.glb',
+    fallenLog: './library/props/Grassland_African_Tree_Log_Wood_Medium_03/grassland_african_tree_log_wood_medium_03_wkfpfaz_low.glb',
+    fallenBranch: './library/props/Old_Tree_Branch/old_tree_branch_wdyheh3bw_mid.glb',
+    flowersWeb3: './library/props/Low_poly_trees__flowers_and_grass/low_poly_trees_flowers_and_grass_web_3.glb',
+    plantWeb1: './library/props/Low_poly_trees__flowers_and_grass/low_poly_trees_flowers_and_grass_web_1.glb',
+    plantWeb2: './library/props/Low_poly_trees__flowers_and_grass/low_poly_trees_flowers_and_grass_web_2.glb',
+    bushWeb4: './library/props/Low_poly_trees__flowers_and_grass/low_poly_trees_flowers_and_grass_web_4.glb',
+    bushWeb5: './library/props/Low_poly_trees__flowers_and_grass/low_poly_trees_flowers_and_grass_web_5.glb',
+    grass1: './library/props/Realistic_Grass_Pack_For_Games_Free/realistic_grass_pack_for_games_free_1.glb',
+    grass5: './library/props/Realistic_Grass_Pack_For_Games_Free/realistic_grass_pack_for_games_free_5.glb',
+    grass7: './library/props/Realistic_Grass_Pack_For_Games_Free/realistic_grass_pack_for_games_free_7.glb'
   };
 
-  const maxGrass = 420;
-  const grassMesh = new THREE.InstancedMesh(grassGeo, grassMat, maxGrass);
-  grassMesh.receiveShadow = false;
+  const libMaxAniso = Math.min(renderer.capabilities.getMaxAnisotropy(), 4);
 
-  let gIdx = 0;
-  for (let attempt = 0; attempt < 1500 && gIdx < maxGrass; attempt++) {
-    const ang = rng() * Math.PI * 2;
-    const dist = 10 + rng() * 48;
-    const gx = Math.cos(ang) * dist;
-    const gz = Math.sin(ang) * dist;
-
-    if (Math.abs(gz) < 4.5 && gx > -31 && gx < 23) continue;
-    if (Math.abs(gx) < 4.5 && Math.abs(gz) < 26) continue;
-    if (gx > -53 && gx < -31 && Math.abs(gz) < 10) continue;
-    if (gx > 27 && gx < 62 && Math.abs(gz) < 22) continue;
-
-    const gy = getTerrainHeight(gx, gz);
-    dummy.position.set(gx, gy - 0.03, gz);
-    dummy.rotation.set((rng() - 0.5) * 0.15, rng() * Math.PI * 2, (rng() - 0.5) * 0.15);
-    const sc = 0.78 + rng() * 0.95;
-    dummy.scale.set(sc, sc * (0.8 + rng() * 0.65), sc);
-    dummy.updateMatrix();
-    grassMesh.setMatrixAt(gIdx, dummy.matrix);
-
-    cLeaf.setHSL(0.24 + rng() * 0.08, 0.45 + rng() * 0.2, 0.42 + rng() * 0.22);
-    grassMesh.setColorAt(gIdx, cLeaf);
-    gIdx++;
+  function capTextureResolution(texObj, maxDim) {
+    if (!texObj || !texObj.image || !maxDim) return;
+    if (texObj._cappedDim && texObj._cappedDim <= maxDim) return;
+    const img = texObj.image;
+    const w = img.width || img.naturalWidth || 0;
+    const h = img.height || img.naturalHeight || 0;
+    if (w <= maxDim && h <= maxDim) {
+      texObj._cappedDim = maxDim;
+      return;
+    }
+    const scale = maxDim / Math.max(w, h);
+    const nw = Math.max(16, Math.round(w * scale));
+    const nh = Math.max(16, Math.round(h * scale));
+    const c = document.createElement('canvas');
+    c.width = nw;
+    c.height = nh;
+    c.getContext('2d').drawImage(img, 0, 0, nw, nh);
+    texObj.image = c;
+    texObj.needsUpdate = true;
+    texObj._cappedDim = maxDim;
   }
-  grassMesh.count = gIdx;
-  grassMesh.instanceMatrix.needsUpdate = true;
-  if (grassMesh.instanceColor) grassMesh.instanceColor.needsUpdate = true;
-  grassMesh.computeBoundingSphere();
-  grassMesh.matrixAutoUpdate = false;
-  grassMesh.updateMatrix();
-  scene.add(grassMesh);
+
+  function sanitizeMaterial(origMat, opts = {}) {
+    const nameHint = (origMat.name || '').toLowerCase();
+    const isAlphaBotanical =
+      opts.isFoliage ||
+      origMat.transparent ||
+      origMat.alphaTest > 0 ||
+      /leaf|leaves|branch|foliage|bush|grass|wheat|daisy|daffodil|flower|needles|plant/.test(nameHint);
+
+    const maxTexDim = opts.maxTexDim || (isAlphaBotanical ? 256 : 512);
+
+    // Use ultra-fast Lambert shader for foliage, grass, flowers, and lightweight canopies (3-4x less fragment ALU!)
+    let mat;
+    if (opts.useLambert || (isAlphaBotanical && !opts.keepOpaque)) {
+      mat = new THREE.MeshLambertMaterial({
+        color: origMat.color ? origMat.color.clone() : new THREE.Color(0xffffff),
+        map: origMat.map || null,
+        vertexColors: !!origMat.vertexColors
+      });
+      if (mat.map) {
+        capTextureResolution(mat.map, maxTexDim);
+        mat.map.colorSpace = THREE.SRGBColorSpace;
+        mat.map.anisotropy = libMaxAniso;
+      }
+      if (!opts.keepOpaque) {
+        mat.transparent = false;
+        mat.alphaTest = opts.alphaTest !== undefined ? opts.alphaTest : 0.45;
+        mat.depthWrite = true;
+        mat.side = THREE.DoubleSide;
+      }
+    } else {
+      mat = origMat.clone();
+      if (mat.map) {
+        capTextureResolution(mat.map, maxTexDim);
+        mat.map.colorSpace = THREE.SRGBColorSpace;
+        mat.map.anisotropy = libMaxAniso;
+      }
+      if (mat.emissiveMap) mat.emissiveMap.colorSpace = THREE.SRGBColorSpace;
+      if (opts.stripDetailMaps) {
+        mat.normalMap = null;
+        mat.roughnessMap = null;
+        mat.metalnessMap = null;
+        mat.aoMap = null;
+      } else {
+        if (mat.normalMap) capTextureResolution(mat.normalMap, maxTexDim);
+        if (mat.roughnessMap) capTextureResolution(mat.roughnessMap, maxTexDim);
+      }
+      mat.envMapIntensity = opts.envMapIntensity !== undefined ? opts.envMapIntensity : 0;
+      if (typeof mat.roughness === 'number') {
+        mat.roughness = Math.max(opts.minRoughness !== undefined ? opts.minRoughness : 0.62, mat.roughness);
+      }
+      if (typeof mat.metalness === 'number' && !opts.allowMetal) {
+        mat.metalness = Math.min(0.15, mat.metalness);
+      }
+    }
+
+    const useWind = opts.windAmp > 0 && isAlphaBotanical;
+    const cullDist = opts.cullDist || 0;
+    if (useWind || cullDist > 0) {
+      const amp = useWind ? opts.windAmp : 0;
+      const freq = opts.windFreq || 2.15;
+      const baseY = opts.windBaseY !== undefined ? opts.windBaseY : 0.05;
+      const heightInv = 1.0 / Math.max(0.25, opts.windHeightSpan || 0.72);
+      const fadeStart = Math.max(8, cullDist - 8);
+      const cacheKey = `dz_fol_${useWind ? 'w' : 's'}_${cullDist}`;
+      mat.customProgramCacheKey = () => cacheKey;
+      mat.onBeforeCompile = (shader) => {
+        shader.uniforms.uTime = windUniform.uTime;
+        shader.uniforms.uCamPos = windUniform.uCamPos;
+        shader.vertexShader = 'uniform float uTime;\nuniform vec3 uCamPos;\n' + shader.vertexShader;
+        shader.vertexShader = shader.vertexShader.replace(
+          '#include <begin_vertex>',
+          `
+          #include <begin_vertex>
+          #ifdef USE_INSTANCING
+          vec4 dzWp = instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0);
+          #else
+          vec4 dzWp = modelMatrix * vec4(0.0, 0.0, 0.0, 1.0);
+          #endif
+          ${
+            useWind
+              ? `
+          float dzMask = clamp((transformed.y - ${baseY.toFixed(3)}) * ${heightInv.toFixed(3)}, 0.0, 1.0);
+          transformed.x += sin(uTime * ${freq.toFixed(3)} + dzWp.x * 0.34 + dzWp.z * 0.28) * ${amp.toFixed(3)} * dzMask;
+          transformed.z += cos(uTime * ${(freq * 0.82).toFixed(3)} + dzWp.z * 0.37) * ${(amp * 0.65).toFixed(3)} * dzMask;
+          `
+              : ''
+          }
+          ${
+            cullDist > 0
+              ? `
+          float dzDist = length(dzWp.xz - uCamPos.xz);
+          float dzDistFade = 1.0 - smoothstep(${fadeStart.toFixed(1)}, ${cullDist.toFixed(1)}, dzDist);
+          transformed *= dzDistFade;
+          `
+              : ''
+          }
+          `
+        );
+      };
+    }
+
+    return mat;
+  }
+
+  // Extract static meshes from a GLTF root (or filtered subset of nodes), normalize XZ center & ground minY = 0
+  function extractNormalizedAsset(rootObj, opts = {}) {
+    rootObj.updateMatrixWorld(true);
+    const meshes = [];
+    rootObj.traverse((ch) => {
+      if (!ch.isMesh || !ch.geometry) return;
+      if (opts.filter && !opts.filter(ch)) return;
+      meshes.push(ch);
+    });
+    if (!meshes.length) return null;
+
+    const rawEntries = [];
+    const box = new THREE.Box3();
+    for (const m of meshes) {
+      const geo = m.geometry.clone();
+      geo.applyMatrix4(m.matrixWorld);
+      if (!geo.attributes.normal) geo.computeVertexNormals();
+      geo.computeBoundingBox();
+      box.union(geo.boundingBox);
+      rawEntries.push({ geo, mat: m.material });
+    }
+
+    const size = box.getSize(new THREE.Vector3());
+    const cx = (box.min.x + box.max.x) * 0.5;
+    const cz = (box.min.z + box.max.z) * 0.5;
+    const minY = box.min.y;
+
+    let scale = 1;
+    if (opts.targetHeight) {
+      scale = opts.targetHeight / Math.max(0.001, size.y);
+    } else if (opts.targetLength) {
+      scale = opts.targetLength / Math.max(0.001, Math.max(size.x, size.z));
+    }
+
+    // Group by source material so multi-instance calls stay compact while preserving multi-material meshes
+    const matCache = new Map();
+    const parts = [];
+    for (const entry of rawEntries) {
+      entry.geo.translate(-cx, -minY, -cz);
+      if (scale !== 1) entry.geo.scale(scale, scale, scale);
+      entry.geo.computeBoundingBox();
+      entry.geo.computeBoundingSphere();
+
+      let cleanMat;
+      if (Array.isArray(entry.mat)) {
+        cleanMat = entry.mat.map((mt) => {
+          if (!matCache.has(mt)) matCache.set(mt, sanitizeMaterial(mt, opts));
+          return matCache.get(mt);
+        });
+      } else {
+        if (!matCache.has(entry.mat)) matCache.set(entry.mat, sanitizeMaterial(entry.mat, opts));
+        cleanMat = matCache.get(entry.mat);
+      }
+      parts.push({ geo: entry.geo, mat: cleanMat });
+    }
+
+    const normSize = new THREE.Vector3(size.x * scale, size.y * scale, size.z * scale);
+    return { parts, size: normSize };
+  }
+
+  function spawnInstancedAsset(asset, transforms, opts = {}) {
+    if (!asset || !transforms.length) return;
+    const { parts } = asset;
+    const mat4 = new THREE.Matrix4();
+
+    // 2x2 Spatial Quadrant Chunking lets Three.js frustum-cull 50-75% of forest/grass automatically!
+    const buckets = (opts.chunked && transforms.length >= 16)
+      ? [[], [], [], []]
+      : [transforms];
+    if (buckets.length === 4) {
+      for (let i = 0; i < transforms.length; i++) {
+        const t = transforms[i];
+        const qIdx = (t.pos.x >= 0 ? 1 : 0) + (t.pos.z >= 0 ? 2 : 0);
+        buckets[qIdx].push(t);
+      }
+    }
+
+    const rOrder = opts.renderOrder !== undefined ? opts.renderOrder : 0;
+    for (const bucket of buckets) {
+      if (!bucket.length) continue;
+      for (const part of parts) {
+        const inst = new THREE.InstancedMesh(part.geo, part.mat, bucket.length);
+        inst.castShadow = !!opts.castShadow && !isSoftwareGl;
+        inst.receiveShadow = opts.receiveShadow !== undefined ? opts.receiveShadow : true;
+        if (rOrder !== 0) inst.renderOrder = rOrder;
+        for (let i = 0; i < bucket.length; i++) {
+          const t = bucket[i];
+          mat4.compose(t.pos, t.quat, t.scale);
+          inst.setMatrixAt(i, mat4);
+          if (t.color) inst.setColorAt(i, t.color);
+        }
+        inst.instanceMatrix.needsUpdate = true;
+        if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+        inst.computeBoundingSphere();
+        inst.matrixAutoUpdate = false;
+        inst.updateMatrix();
+        scene.add(inst);
+        if (opts.collider) worldColliders.push(inst);
+      }
+    }
+  }
+
+  function spawnSingleAsset(asset, x, y, z, rotY = 0, scaleMul = 1.0, opts = {}) {
+    if (!asset) return null;
+    const grp = new THREE.Group();
+    for (const part of asset.parts) {
+      const m = new THREE.Mesh(part.geo, part.mat);
+      m.castShadow = opts.castShadow !== undefined ? (opts.castShadow && !isSoftwareGl) : false;
+      m.receiveShadow = opts.receiveShadow !== undefined ? opts.receiveShadow : true;
+      grp.add(m);
+    }
+    grp.position.set(x, y, z);
+    grp.rotation.set(opts.rotX || 0, rotY, opts.rotZ || 0);
+    grp.scale.setScalar(scaleMul);
+    grp.matrixAutoUpdate = false;
+    grp.updateMatrix();
+    scene.add(grp);
+    if (opts.collider !== false) worldColliders.push(grp);
+    return grp;
+  }
+
+  async function loadLibraryAssets(gltfLoader, onProgress) {
+    const entries = Object.entries(PROPS_LIB);
+    const loaded = {};
+    const prog = new Array(entries.length).fill(0);
+
+    const emitProgress = () => {
+      if (!onProgress) return;
+      const sum = prog.reduce((a, b) => a + b, 0);
+      onProgress(sum / entries.length);
+    };
+
+    await Promise.all(
+      entries.map(([key, url], idx) =>
+        new Promise((resolve) => {
+          gltfLoader.load(
+            url,
+            (gltf) => {
+              loaded[key] = gltf;
+              prog[idx] = 1;
+              emitProgress();
+              resolve();
+            },
+            (xhr) => {
+              if (xhr && xhr.lengthComputable && xhr.total > 0) {
+                prog[idx] = Math.min(0.98, xhr.loaded / xhr.total);
+                emitProgress();
+              }
+            },
+            (err) => {
+              console.warn(`Skipped optional prop ${key}:`, err?.message || err);
+              prog[idx] = 1;
+              emitProgress();
+              resolve();
+            }
+          );
+        })
+      )
+    );
+
+    const makeTransform = (x, y, z, rx, ry, rz, sx, sy, sz, color = null) => ({
+      pos: new THREE.Vector3(x, y, z),
+      quat: new THREE.Quaternion().setFromEuler(new THREE.Euler(rx, ry, rz)),
+      scale: new THREE.Vector3(sx, sy, sz),
+      color
+    });
+
+    // ---------------------------------------------------------
+    // A. HERO BUILDINGS & STATUES (Temple, Buddha, Undead House, Spaceship)
+    // ---------------------------------------------------------
+    // 1. Ancient Temple (LOD0 'Templa' only) on East Terrace
+    if (loaded.temple) {
+      const templeAsset = extractNormalizedAsset(loaded.temple.scene, {
+        filter: (ch) => ch.name === 'Templa' || (ch.parent && ch.parent.name === 'Templa'),
+        targetHeight: 9.8,
+        keepOpaque: true,
+        minRoughness: 0.72,
+        maxTexDim: 1024
+      });
+      if (templeAsset) {
+        const tx = 49.0;
+        const tz = -4.5;
+        spawnSingleAsset(templeAsset, tx, tpBaseY + 0.02, tz, -Math.PI * 0.5, 1.0, { castShadow: true });
+        const bw = Math.max(templeAsset.size.x, 5.5);
+        const bd = Math.max(templeAsset.size.z, 5.5);
+        addBoxObstacle(tx, tz, bw * 0.88, bd * 0.88);
+        addProxyBox(tx, tpBaseY + templeAsset.size.y * 0.5, tz, bw * 0.88, templeAsset.size.y, bd * 0.88);
+      }
+    }
+
+    // 2. Sacred Buddha Statues (East Terrace Sanctuary + North Ancient Ruin Circle) — Completely Open & Unobstructed!
+    if (loaded.buddha) {
+      const buddhaAsset = extractNormalizedAsset(loaded.buddha.scene, {
+        targetHeight: 4.5,
+        keepOpaque: true,
+        minRoughness: 0.62,
+        envMapIntensity: 0.32,
+        maxTexDim: 1024
+      });
+      if (buddhaAsset) {
+        // East Terrace Buddha atop carved lotus plinth (y = tpBaseY + 1.36) — clear open daylight silhouette
+        spawnSingleAsset(buddhaAsset, buddhaTerraceX, tpBaseY + 1.36, buddhaTerraceZ, -Math.PI * 0.62, 1.0, { castShadow: false });
+        addProxyCyl(buddhaTerraceX, tpBaseY + 3.2, buddhaTerraceZ, 1.65, 4.2);
+
+        // North Sanctuary Guardian Buddha atop north lotus plinth
+        spawnSingleAsset(buddhaAsset, northBuddhaX, northBuddhaGroundY + 1.02, northBuddhaZ, 0, 0.84, { castShadow: false });
+        addProxyCyl(northBuddhaX, northBuddhaGroundY + 2.6, northBuddhaZ, 1.35, 3.6);
+      }
+    }
+
+    // 3. Haunted / Undead Outpost House (SkinnedMesh root -> wrap cleanly in normalized Group)
+    if (loaded.undeadHouse) {
+      const houseScene = loaded.undeadHouse.scene;
+      houseScene.updateMatrixWorld(true);
+      houseScene.traverse((ch) => {
+        if (ch.isMesh && ch.material) {
+          ch.material = sanitizeMaterial(ch.material, { keepOpaque: true, minRoughness: 0.72, maxTexDim: 1024 });
+          ch.castShadow = !isSoftwareGl;
+          ch.receiveShadow = true;
+        }
+      });
+      const hBox = new THREE.Box3().setFromObject(houseScene);
+      const hSize = hBox.getSize(new THREE.Vector3());
+      const hCenter = hBox.getCenter(new THREE.Vector3());
+      const s = 7.4 / Math.max(0.1, hSize.y);
+      const houseWrap = new THREE.Group();
+      houseScene.scale.setScalar(s);
+      houseScene.position.set(-hCenter.x * s, -hBox.min.y * s, -hCenter.z * s);
+      houseWrap.add(houseScene);
+      const hx = -41.5;
+      const hz = -15.5;
+      const hy = getTerrainHeight(hx, hz);
+      houseWrap.position.set(hx, hy - 0.05, hz);
+      houseWrap.rotation.y = 0.12;
+      scene.add(houseWrap);
+      worldColliders.push(houseWrap);
+      const colW = hSize.x * s * 0.78;
+      const colD = hSize.z * s * 0.76;
+      addBoxObstacle(hx, hz, colW, colD, 0.12);
+      addProxyBox(hx, hy + (hSize.y * s) * 0.48, hz, colW, hSize.y * s * 0.92, colD, 0.12);
+    }
+
+    // 4. Crashed Sci-Fi Spaceship Landmark (South-West Forest Clearing)
+    if (loaded.spaceship) {
+      const shipAsset = extractNormalizedAsset(loaded.spaceship.scene, {
+        targetLength: 6.4,
+        allowMetal: true,
+        minRoughness: 0.42,
+        envMapIntensity: 0.85,
+        maxTexDim: 1024
+      });
+      if (shipAsset) {
+        const sx = -24.0;
+        const sz = 33.0;
+        const sy = getTerrainHeight(sx, sz);
+        spawnSingleAsset(shipAsset, sx, sy - 0.25, sz, 0.65, 1.0, { rotX: 0.18, rotZ: -0.22, castShadow: true });
+        addBoxObstacle(sx, sz, 4.4, 6.2, 0.65);
+        addProxyBox(sx, sy + 1.3, sz, 4.4, 2.8, 6.2, 0.65);
+      }
+    }
+
+    // 5. Lightweight Modular Carved Stone Ruins & North Sanctuary Gateway (0 extra textures, ~320 tris!)
+    {
+      const ruinStoneGeos = [];
+      const addRuinArch = (ax, az, ry, span = 4.6, archH = 5.4, broken = false) => {
+        const gy = getTerrainHeight(ax, az);
+        const c = Math.cos(ry);
+        const s = Math.sin(ry);
+        const lx = ax - c * span * 0.5;
+        const lz = az + s * span * 0.5;
+        const rx = ax + c * span * 0.5;
+        const rz = az - s * span * 0.5;
+        const hL = broken ? archH * 0.86 : archH;
+        const hR = broken ? archH * 0.62 : archH;
+
+        for (const [px, pz, ph] of [[lx, lz, hL], [rx, rz, hR]]) {
+          pushTransformed(ruinStoneGeos, new THREE.BoxGeometry(1.15, 0.42, 1.15), px, gy + 0.21, pz, 0, ry, 0);
+          pushTransformed(ruinStoneGeos, new THREE.BoxGeometry(0.76, ph, 0.76), px, gy + 0.42 + ph * 0.5, pz, 0, ry, 0);
+          pushTransformed(ruinStoneGeos, new THREE.BoxGeometry(1.08, 0.34, 1.08), px, gy + 0.42 + ph + 0.16, pz, 0, ry, 0);
+          addCircleObstacle(px, pz, 0.68);
+          addProxyBox(px, gy + ph * 0.5, pz, 0.95, ph + 0.6, 0.95, ry);
+        }
+        if (!broken) {
+          pushTransformed(ruinStoneGeos, new THREE.BoxGeometry(span + 1.4, 0.68, 0.92), ax, gy + archH + 0.86, az, 0, ry, 0);
+          pushTransformed(ruinStoneGeos, new THREE.BoxGeometry(span * 0.66, 0.48, 0.78), ax, gy + archH + 1.42, az, 0, ry, 0);
+        } else {
+          // Broken jagged lintel stub over taller pillar
+          const stubX = lx + c * span * 0.22;
+          const stubZ = lz - s * span * 0.22;
+          pushTransformed(ruinStoneGeos, new THREE.BoxGeometry(span * 0.55, 0.55, 0.84), stubX, gy + hL + 0.78, stubZ, 0, ry, -0.08);
+        }
+      };
+
+      // North Sanctuary Entry Archway (open walkway down x=0) + 4 Ancient Ruin Pillar Pairs
+      addRuinArch(0, -27.5, 0, 5.4, 5.6, false);
+      addRuinArch(-8.8, -34.0, 1.15, 3.8, 4.5, true);
+      addRuinArch(8.8, -34.0, -1.15, 3.8, 4.5, true);
+      addRuinArch(-7.5, -44.2, 2.25, 3.6, 4.2, true);
+      addRuinArch(7.5, -44.2, -2.25, 3.6, 4.2, true);
+
+      // Flanking stone guard pillars beside North Buddha
+      for (const px of [-4.2, 4.2]) {
+        const py = getTerrainHeight(px, -40.8);
+        pushTransformed(ruinStoneGeos, new THREE.BoxGeometry(0.95, 0.35, 0.95), px, py + 0.17, -40.8);
+        pushTransformed(ruinStoneGeos, new THREE.CylinderGeometry(0.28, 0.34, 3.8, 8), px, py + 2.2, -40.8);
+        addCircleObstacle(px, -40.8, 0.58);
+        addProxyCyl(px, py + 2.0, -40.8, 0.45, 4.0);
+      }
+
+      // Perimeter Ruins on Terrace Corners (well away from Buddha at (35.5, 9.5)) & Woods
+      addRuinArch(32.5, -16.5, 0.38, 3.8, 4.4, true);
+      addRuinArch(57.0, 14.5, -0.82, 4.0, 4.6, true);
+      addRuinArch(-16.5, 22.0, 0.72, 3.8, 4.2, true);
+      addRuinArch(18.0, 26.0, -0.65, 3.8, 4.3, true);
+
+      addMerged(ruinStoneGeos, templeStoneMat, !isSoftwareGl, true);
+    }
+
+    // ---------------------------------------------------------
+    // B. INSTANCED FOREST TREES (High-FPS Triangle Budget: 90 Trees + Canopy Shadows)
+    // ---------------------------------------------------------
+    const heroTreeSpecies = [];
+    const lightTreeSpecies = [];
+    const registerTree = (gltf, opts, isHero = false) => {
+      if (!gltf) return;
+      const asset = extractNormalizedAsset(gltf.scene, {
+        ...opts,
+        isFoliage: false, // per-material name heuristic keeps bark opaque & alpha-tests foliage
+        useLambert: true,
+        stripDetailMaps: true,
+        maxTexDim: isHero ? 512 : 384
+      });
+      if (asset) {
+        const entry = { asset, transforms: [], weight: opts.weight || 1, trunkRadius: opts.trunkRadius || 0.55 };
+        if (isHero) heroTreeSpecies.push(entry);
+        else lightTreeSpecies.push(entry);
+      }
+    };
+
+    // Cap 22k–25k hero scan trees to just 5 landmark placements (saves ~1.9M tris!)
+    registerTree(loaded.treeFan1, { targetHeight: 9.2, weight: 2.0, trunkRadius: 0.62 }, true);
+    registerTree(loaded.treeFan2, { targetHeight: 8.8, weight: 1.5, trunkRadius: 0.58 }, true);
+    registerTree(loaded.treeFan3, { targetHeight: 9.0, weight: 1.5, trunkRadius: 0.60 }, true);
+    registerTree(loaded.treePineScan, { targetHeight: 10.6, weight: 1.2, trunkRadius: 0.62 }, true);
+
+    // Lightweight 500–2,600 tri forest canopy species for dense woods at 60 FPS
+    registerTree(loaded.treePoplar, { targetHeight: 11.4, weight: 2.6, trunkRadius: 0.55 }, false);
+    if (loaded.treesWeb6) {
+      for (const [prefix, h, w] of [
+        ['tree-stylized-01_', 8.6, 2.2],
+        ['tree-stylized-04-green_', 9.6, 2.5],
+        ['tree-stylized-05-autumn-brown_', 8.9, 1.8]
+      ]) {
+        const asset = extractNormalizedAsset(loaded.treesWeb6.scene, {
+          filter: (ch) => ch.name.startsWith(prefix),
+          targetHeight: h,
+          useLambert: true,
+          stripDetailMaps: true,
+          maxTexDim: 384
+        });
+        if (asset) lightTreeSpecies.push({ asset, transforms: [], weight: w, trunkRadius: 0.52 });
+      }
+    }
+    registerTree(loaded.treeFree1, { targetHeight: 8.8, weight: 1.5, trunkRadius: 0.5 }, false);
+    registerTree(loaded.treeFree2, { targetHeight: 9.4, weight: 1.5, trunkRadius: 0.5 }, false);
+    registerTree(loaded.treeFree3, { targetHeight: 8.6, weight: 1.4, trunkRadius: 0.5 }, false);
+
+    const totalLightWeight = lightTreeSpecies.reduce((s, sp) => s + sp.weight, 0);
+    const pickLightTreeSpecies = () => {
+      let r = rng() * totalLightWeight;
+      for (const sp of lightTreeSpecies) {
+        r -= sp.weight;
+        if (r <= 0) return sp;
+      }
+      return lightTreeSpecies[0];
+    };
+
+    const treeCoords = [];
+    const totalTreeTarget = 90;
+    const heroTreeCap = Math.min(5, heroTreeSpecies.length ? 5 : 0);
+    if (lightTreeSpecies.length > 0 || heroTreeSpecies.length > 0) {
+      for (let attempt = 0; attempt < 560 && treeCoords.length < totalTreeTarget; attempt++) {
+        const ang = rng() * Math.PI * 2;
+        const dist = 19 + rng() * 68;
+        const tx = Math.cos(ang) * dist;
+        const tz = Math.sin(ang) * dist;
+
+        // Keep roads, trails, central clearing, workshop/house pad, temple terrace, north sanctuary, crash clearing open
+        if (Math.abs(tz) < 6.8 && tx > -34 && tx < 30) continue;
+        if (Math.abs(tx) < 6.5 && tz > -48 && tz < 30) continue;
+        if (tx > -58 && tx < -20 && Math.abs(tz) < 25) continue;
+        if (tx > 21 && tx < 65 && Math.abs(tz) < 24) continue;
+        if (Math.hypot(tx, tz + 38) < 13.5) continue;
+        if (Math.hypot(tx + 24, tz - 33) < 8.5) continue;
+
+        let tooClose = false;
+        for (const prev of treeCoords) {
+          if ((prev.x - tx) ** 2 + (prev.z - tz) ** 2 < 38) {
+            tooClose = true;
+            break;
+          }
+        }
+        if (tooClose) continue;
+
+        const ty = getTerrainHeight(tx, tz);
+        const sc = 0.86 + rng() * 0.52;
+        const useHero = treeCoords.length < heroTreeCap && dist < 44 && heroTreeSpecies.length > 0;
+        const sp = useHero
+          ? heroTreeSpecies[treeCoords.length % heroTreeSpecies.length]
+          : (lightTreeSpecies.length ? pickLightTreeSpecies() : heroTreeSpecies[0]);
+        const rotY = rng() * Math.PI * 2;
+
+        sp.transforms.push(
+          makeTransform(
+            tx,
+            ty - 0.14,
+            tz,
+            (rng() - 0.5) * 0.05,
+            rotY,
+            (rng() - 0.5) * 0.05,
+            sc,
+            sc * (0.94 + rng() * 0.14),
+            sc,
+            new THREE.Color().setRGB(0.88 + rng() * 0.2, 0.88 + rng() * 0.2, 0.88 + rng() * 0.18)
+          )
+        );
+        treeCoords.push({ x: tx, z: tz, y: ty, scale: sc });
+
+        if (dist < 76) {
+          addCircleObstacle(tx, tz, sp.trunkRadius * sc);
+          addProxyCyl(tx, ty + 3.2 * sc, tz, sp.trunkRadius * sc * 0.9, 6.4 * sc);
+        }
+      }
+
+      for (const sp of heroTreeSpecies) spawnInstancedAsset(sp.asset, sp.transforms, { collider: false, chunked: true, renderOrder: 2 });
+      for (const sp of lightTreeSpecies) spawnInstancedAsset(sp.asset, sp.transforms, { collider: false, chunked: true, renderOrder: 2 });
+    }
+
+    // Dappled Canopy Ground Shadows under every placed tree (zero GPU shadow cost!)
+    if (treeCoords.length > 0) {
+      const canopyShadowMesh = new THREE.InstancedMesh(canopyGeo, canopyMat, treeCoords.length);
+      const nVec = new THREE.Vector3();
+      const upVec = new THREE.Vector3(0, 1, 0);
+      for (let i = 0; i < treeCoords.length; i++) {
+        const t = treeCoords[i];
+        const hx = getTerrainHeight(t.x + 1.0, t.z);
+        const hz = getTerrainHeight(t.x, t.z + 1.0);
+        nVec.set(t.y - hx, 1.0, t.y - hz).normalize();
+        dummy.position.set(t.x, t.y + 0.04, t.z);
+        dummy.quaternion.setFromUnitVectors(upVec, nVec);
+        dummy.rotateY(i * 1.1);
+        const dia = (8.2 + (i % 3) * 1.3) * t.scale;
+        dummy.scale.set(dia, 1, dia);
+        dummy.updateMatrix();
+        canopyShadowMesh.setMatrixAt(i, dummy.matrix);
+      }
+      canopyShadowMesh.instanceMatrix.needsUpdate = true;
+      canopyShadowMesh.computeBoundingSphere();
+      canopyShadowMesh.matrixAutoUpdate = false;
+      canopyShadowMesh.updateMatrix();
+      scene.add(canopyShadowMesh);
+    }
+
+    // ---------------------------------------------------------
+    // C. BUSHES & SHRUBS (2 Hero Bushes + 44 Ultra-Light Shrubs)
+    // ---------------------------------------------------------
+    const heroBushes = [];
+    const lightBushes = [];
+    for (const [k, h, isHero] of [
+      ['bushFan5', 1.85, true],
+      ['bushFan6', 1.65, true],
+      ['bushWeb4', 1.25, false],
+      ['bushWeb5', 1.45, false]
+    ]) {
+      if (!loaded[k]) continue;
+      const asset = extractNormalizedAsset(loaded[k].scene, {
+        targetHeight: h,
+        isFoliage: true,
+        useLambert: true,
+        stripDetailMaps: true,
+        maxTexDim: 256
+      });
+      if (asset) (isHero ? heroBushes : lightBushes).push({ asset, transforms: [] });
+    }
+    if (lightBushes.length > 0 || heroBushes.length > 0) {
+      let bushPlaced = 0;
+      for (let i = 0; i < 64 && bushPlaced < 46; i++) {
+        const ang = rng() * Math.PI * 2;
+        const dist = 13 + rng() * 54;
+        const bx = Math.cos(ang) * dist;
+        const bz = Math.sin(ang) * dist;
+        if (Math.abs(bz) < 5.6 && bx > -32 && bx < 28) continue;
+        if (Math.abs(bx) < 5.4 && bz > -44 && bz < 28) continue;
+        if (bx > -50 && bx < -30 && Math.abs(bz) < 9.5) continue;
+        const by = getTerrainHeight(bx, bz);
+        const sc = 0.92 + rng() * 0.62;
+        const sp = (bushPlaced < 2 && heroBushes.length)
+          ? heroBushes[bushPlaced % heroBushes.length]
+          : (lightBushes.length ? lightBushes[bushPlaced % lightBushes.length] : heroBushes[0]);
+        sp.transforms.push(
+          makeTransform(bx, by - 0.06, bz, 0, rng() * Math.PI * 2, 0, sc, sc * (0.85 + rng() * 0.3), sc)
+        );
+        bushPlaced++;
+      }
+      for (const sp of heroBushes) spawnInstancedAsset(sp.asset, sp.transforms, { receiveShadow: false, renderOrder: 10 });
+      for (const sp of lightBushes) spawnInstancedAsset(sp.asset, sp.transforms, { receiveShadow: false, chunked: true, renderOrder: 10 });
+    }
+
+    // ---------------------------------------------------------
+    // D. FALLEN LOGS & BRANCHES (බිමට වැටුනු ගස් කදන්) — Slope-Aligned!
+    // ---------------------------------------------------------
+    const logAsset = loaded.fallenLog
+      ? extractNormalizedAsset(loaded.fallenLog.scene, {
+          targetLength: 3.6,
+          keepOpaque: true,
+          minRoughness: 0.85,
+          maxTexDim: 512
+        })
+      : null;
+
+    const branchAsset = loaded.fallenBranch
+      ? extractNormalizedAsset(loaded.fallenBranch.scene, {
+          targetLength: 2.3,
+          keepOpaque: true,
+          minRoughness: 0.86,
+          maxTexDim: 512
+        })
+      : null;
+
+    const stumpAsset = loaded.treeStump
+      ? extractNormalizedAsset(loaded.treeStump.scene, {
+          targetHeight: 1.05,
+          keepOpaque: true,
+          minRoughness: 0.88,
+          maxTexDim: 512
+        })
+      : null;
+
+    // Helper: place slope-aligned fallen log on ground with collision & bullet proxy
+    const placeFallenLog = (asset, lx, lz, yaw, scale, addCoverCollision) => {
+      if (!asset) return null;
+      const halfSpan = Math.max(asset.size.x, asset.size.z) * scale * 0.42;
+      const dx = Math.cos(yaw) * halfSpan;
+      const dz = Math.sin(yaw) * halfSpan;
+      const yA = getTerrainHeight(lx - dx, lz - dz);
+      const yB = getTerrainHeight(lx + dx, lz + dz);
+      const yMid = (yA + yB) * 0.5 - 0.07;
+      const slopeTilt = Math.atan2(yB - yA, halfSpan * 2);
+      const majorIsX = asset.size.x >= asset.size.z;
+      const rx = majorIsX ? (rng() - 0.5) * 0.08 : -slopeTilt;
+      const rz = majorIsX ? slopeTilt : (rng() - 0.5) * 0.08;
+
+      const t = makeTransform(lx, yMid, lz, rx, yaw, rz, scale, scale, scale);
+      if (addCoverCollision) {
+        const bw = asset.size.x * scale * 0.88;
+        const bd = asset.size.z * scale * 0.88;
+        addBoxObstacle(lx, lz, Math.max(0.7, bw), Math.max(0.7, bd), yaw);
+        addProxyBox(lx, yMid + asset.size.y * scale * 0.42, lz, bw, asset.size.y * scale * 0.85, bd, yaw);
+      }
+      return t;
+    };
+
+    if (logAsset) {
+      const logTransforms = [];
+      const curatedLogs = [
+        { x: -13.5, z: -12.5, ry: 0.55, sc: 1.08 },
+        { x: 14.5, z: -11.5, ry: -0.45, sc: 1.1 },
+        { x: -14.0, z: 14.5, ry: -0.62, sc: 1.05 },
+        { x: 15.0, z: 13.5, ry: 0.72, sc: 1.08 },
+        { x: -8.5, z: -26.5, ry: 0.28, sc: 1.15 },
+        { x: 9.2, z: -24.0, ry: -0.35, sc: 1.05 }
+      ];
+      for (const cl of curatedLogs) {
+        const tr = placeFallenLog(logAsset, cl.x, cl.z, cl.ry, cl.sc, true);
+        if (tr) logTransforms.push(tr);
+      }
+      for (let attempt = 0; attempt < 90 && logTransforms.length < 9; attempt++) {
+        const ang = rng() * Math.PI * 2;
+        const dist = 20 + rng() * 38;
+        const lx = Math.cos(ang) * dist;
+        const lz = Math.sin(ang) * dist;
+        if (Math.abs(lz) < 6.5 && lx > -32 && lx < 28) continue;
+        if (Math.abs(lx) < 6.5 && lz >= -45 && lz <= 28) continue;
+        if (lx > -56 && lx < -22 && Math.abs(lz) < 22) continue;
+        if (lx > 22 && lx < 64 && Math.abs(lz) < 23) continue;
+        const tr = placeFallenLog(logAsset, lx, lz, rng() * Math.PI * 2, 0.9 + rng() * 0.35, true);
+        if (tr) logTransforms.push(tr);
+      }
+      spawnInstancedAsset(logAsset, logTransforms, {});
+    }
+
+    if (branchAsset) {
+      const branchTransforms = [];
+      for (let attempt = 0; attempt < 120 && branchTransforms.length < 10; attempt++) {
+        const ang = rng() * Math.PI * 2;
+        const dist = 15 + rng() * 44;
+        const bx = Math.cos(ang) * dist;
+        const bz = Math.sin(ang) * dist;
+        if (Math.abs(bz) < 5.5 && bx > -32 && bx < 28) continue;
+        if (Math.abs(bx) < 5.5 && Math.abs(bz) < 42) continue;
+        if (bx > -52 && bx < -30 && Math.abs(bz) < 10) continue;
+        const tr = placeFallenLog(branchAsset, bx, bz, rng() * Math.PI * 2, 0.9 + rng() * 0.4, false);
+        if (tr) branchTransforms.push(tr);
+      }
+      spawnInstancedAsset(branchAsset, branchTransforms, {});
+    }
+
+    // ---------------------------------------------------------
+    // E. CUT TREE STUMPS (කපපු ගස් වල මුල කැලි): 4 Hero + 14 Fast Fluted Bark Stumps
+    // ---------------------------------------------------------
+    const heroStumps = [
+      [-16.2, -10.5, 1.1], [16.8, -13.5, 1.05], [-16.5, 12.2, 1.0], [17.2, 11.2, 1.12]
+    ];
+    if (stumpAsset) {
+      const stumpTransforms = [];
+      for (const [sx, sz, sc] of heroStumps) {
+        const sy = getTerrainHeight(sx, sz);
+        stumpTransforms.push(makeTransform(sx, sy - 0.1, sz, 0, rng() * Math.PI * 2, 0, sc, sc, sc));
+        addCircleObstacle(sx, sz, 0.75 * sc);
+        addProxyCyl(sx, sy + 0.45 * sc, sz, 0.65 * sc, 1.0 * sc);
+      }
+      spawnInstancedAsset(stumpAsset, stumpTransforms, {});
+    }
+    // Lightweight fluted procedural stumps in outer clearings (~80 tris each!)
+    {
+      const fastStumpGeo = new THREE.CylinderGeometry(0.42, 0.68, 0.95, 9, 2);
+      const fsPos = fastStumpGeo.attributes.position;
+      for (let i = 0; i < fsPos.count; i++) {
+        const px = fsPos.getX(i);
+        const py = fsPos.getY(i);
+        const pz = fsPos.getZ(i);
+        if (py < -0.15) {
+          const ang = Math.atan2(pz, px);
+          const rootFlare = 1.0 + 0.25 * Math.sin(ang * 5);
+          fsPos.setX(i, px * rootFlare);
+          fsPos.setZ(i, pz * rootFlare);
+        }
+      }
+      fastStumpGeo.computeVertexNormals();
+      const fastStumpCoords = [
+        [-22.5, -14.2, 1.08], [-32.0, -18.5, 1.0], [11.5, -26.5, 1.15], [-11.5, -24.5, 1.0]
+      ];
+      for (let attempt = 0; attempt < 120 && fastStumpCoords.length < 18; attempt++) {
+        const ang = rng() * Math.PI * 2;
+        const dist = 18 + rng() * 44;
+        const sx = Math.cos(ang) * dist;
+        const sz = Math.sin(ang) * dist;
+        if (Math.abs(sz) < 6.0 && sx > -32 && sx < 28) continue;
+        if (Math.abs(sx) < 6.0 && Math.abs(sz) < 42) continue;
+        if (sx > -56 && sx < -22 && Math.abs(sz) < 22) continue;
+        if (sx > 22 && sx < 64 && Math.abs(sz) < 23) continue;
+        fastStumpCoords.push([sx, sz, 0.88 + rng() * 0.48]);
+      }
+      const fastStumpInst = new THREE.InstancedMesh(fastStumpGeo, woodMat, fastStumpCoords.length);
+      fastStumpInst.castShadow = false;
+      fastStumpInst.receiveShadow = true;
+      for (let i = 0; i < fastStumpCoords.length; i++) {
+        const [sx, sz, sc] = fastStumpCoords[i];
+        const sy = getTerrainHeight(sx, sz);
+        dummy.position.set(sx, sy + 0.36 * sc, sz);
+        dummy.rotation.set(0, rng() * Math.PI * 2, 0);
+        dummy.scale.set(sc, sc, sc);
+        dummy.updateMatrix();
+        fastStumpInst.setMatrixAt(i, dummy.matrix);
+        addCircleObstacle(sx, sz, 0.72 * sc);
+        addProxyCyl(sx, sy + 0.45 * sc, sz, 0.6 * sc, 0.95 * sc);
+      }
+      fastStumpInst.instanceMatrix.needsUpdate = true;
+      fastStumpInst.computeBoundingSphere();
+      fastStumpInst.matrixAutoUpdate = false;
+      fastStumpInst.updateMatrix();
+      scene.add(fastStumpInst);
+    }
+
+    // ---------------------------------------------------------
+    // F. FLOWER PLANTS (මල් ගස් — Daisies, Daffodils & Clover Blooms)
+    // ---------------------------------------------------------
+    const flowerAssets = [];
+    if (loaded.flowersWeb3) {
+      for (const [prefix, h] of [
+        ['daisy-flower-diffuse-02', 0.74],
+        ['daffodil-flower-01', 0.68],
+        ['daffodil-flower-02', 0.68],
+        ['daisy-flower-diffuse-03', 0.64]
+      ]) {
+        const asset = extractNormalizedAsset(loaded.flowersWeb3.scene, {
+          filter: (ch) => ch.name.startsWith(prefix),
+          targetHeight: h,
+          isFoliage: true,
+          useLambert: true,
+          stripDetailMaps: true,
+          maxTexDim: 256,
+          cullDist: 56
+        });
+        if (asset) flowerAssets.push({ asset, transforms: [] });
+      }
+    }
+    for (const [pk, h] of [['plantWeb1', 0.56], ['plantWeb2', 0.52]]) {
+      if (!loaded[pk]) continue;
+      const asset = extractNormalizedAsset(loaded[pk].scene, {
+        targetHeight: h,
+        isFoliage: true,
+        useLambert: true,
+        stripDetailMaps: true,
+        maxTexDim: 256,
+        cullDist: 56
+      });
+      if (asset) flowerAssets.push({ asset, transforms: [] });
+    }
+
+    if (flowerAssets.length > 0) {
+      const flowerHubs = [
+        [20.2, -6.2], [20.2, 6.2], [17.0, -6.0], [17.0, 6.0],
+        [33.0, 12.2], [38.5, 12.2], [33.0, 6.5],
+        [-36.5, -10.5], [-46.2, -10.8],
+        [-5.8, -26.5], [5.8, -26.5], [-6.2, -35.5], [6.2, -35.5]
+      ];
+      for (const [hx, hz] of flowerHubs) {
+        for (let k = 0; k < 4; k++) {
+          const fx = hx + (rng() - 0.5) * 3.2;
+          const fz = hz + (rng() - 0.5) * 3.2;
+          const fy = getTerrainHeight(fx, fz);
+          const sc = 0.95 + rng() * 0.55;
+          const sp = flowerAssets[(k + Math.floor(rng() * 4)) % flowerAssets.length];
+          sp.transforms.push(makeTransform(fx, fy - 0.02, fz, 0, rng() * Math.PI * 2, 0, sc, sc, sc));
+        }
+      }
+      let fCount = 0;
+      for (let attempt = 0; attempt < 520 && fCount < 110; attempt++) {
+        const ang = rng() * Math.PI * 2;
+        const dist = 10.5 + rng() * 45;
+        const fx = Math.cos(ang) * dist;
+        const fz = Math.sin(ang) * dist;
+        if (Math.abs(fz) < 4.5 && fx > -31 && fx < 23) continue;
+        if (Math.abs(fx) < 4.5 && Math.abs(fz) < 27) continue;
+        if (fx > -53 && fx < -31 && Math.abs(fz) < 10) continue;
+        if (fx > 27.5 && fx < 62 && Math.abs(fz) < 22) continue;
+        const fy = getTerrainHeight(fx, fz);
+        const sc = 0.92 + rng() * 0.65;
+        const sp = flowerAssets[fCount % flowerAssets.length];
+        sp.transforms.push(makeTransform(fx, fy - 0.02, fz, 0, rng() * Math.PI * 2, 0, sc, sc, sc));
+        fCount++;
+      }
+      for (const sp of flowerAssets) spawnInstancedAsset(sp.asset, sp.transforms, { receiveShadow: false, chunked: true, renderOrder: 10 });
+    }
+
+    // ---------------------------------------------------------
+    // G. LUSH WIND-SWAYING GRASS (තනකොල) — 300 Chunked + GPU-Culled Tufts!
+    // ---------------------------------------------------------
+    const grassAssets = [];
+    for (const [gk, h] of [
+      ['grass1', 0.78],
+      ['grass5', 0.74],
+      ['grass7', 0.80]
+    ]) {
+      if (!loaded[gk]) continue;
+      const asset = extractNormalizedAsset(loaded[gk].scene, {
+        targetHeight: h,
+        isFoliage: true,
+        useLambert: true,
+        stripDetailMaps: true,
+        maxTexDim: 256,
+        cullDist: 46,
+        windAmp: 0.095,
+        windFreq: 2.2,
+        windBaseY: 0.05,
+        windHeightSpan: 0.74
+      });
+      if (asset) grassAssets.push({ asset, transforms: [] });
+    }
+
+    if (grassAssets.length > 0) {
+      let gCount = 0;
+      const targetGrass = 300;
+      for (let attempt = 0; attempt < 1100 && gCount < targetGrass; attempt++) {
+        const ang = rng() * Math.PI * 2;
+        const dist = 10.5 + rng() * 48;
+        const gx = Math.cos(ang) * dist;
+        const gz = Math.sin(ang) * dist;
+
+        if (Math.abs(gz) < 4.5 && gx > -31 && gx < 23) continue;
+        if (Math.abs(gx) < 4.5 && Math.abs(gz) < 27) continue;
+        if (gx > -53 && gx < -31 && Math.abs(gz) < 10) continue;
+        if (gx > -48 && gx < -35 && gz > -20 && gz < -10) continue;
+        if (gx > 27.5 && gx < 62 && Math.abs(gz) < 22) continue;
+
+        const gy = getTerrainHeight(gx, gz);
+        const sc = 1.05 + rng() * 0.85;
+        const sp = grassAssets[gCount % grassAssets.length];
+        sp.transforms.push(
+          makeTransform(
+            gx,
+            gy - 0.03,
+            gz,
+            (rng() - 0.5) * 0.12,
+            rng() * Math.PI * 2,
+            (rng() - 0.5) * 0.12,
+            sc,
+            sc * (0.85 + rng() * 0.45),
+            sc,
+            new THREE.Color().setRGB(0.84 + rng() * 0.24, 0.88 + rng() * 0.22, 0.8 + rng() * 0.22)
+          )
+        );
+        gCount++;
+      }
+      for (const sp of grassAssets) spawnInstancedAsset(sp.asset, sp.transforms, { receiveShadow: false, chunked: true, renderOrder: 10 });
+    }
+
+    // ---------------------------------------------------------
+    // H. REBUILD MERGED STATIC BULLET RAYCAST PROXY (ONLY 2 MESHES TOTAL!)
+    // ---------------------------------------------------------
+    const staticProxyGeo = mergeGroup(bulletProxyGeos);
+    bulletProxyGeos.forEach((g) => g.dispose());
+    if (staticProxyGeo) {
+      const staticProxyMesh = new THREE.Mesh(staticProxyGeo, new THREE.MeshBasicMaterial());
+      staticProxyMesh.updateMatrixWorld(true);
+      bulletColliders.push(staticProxyMesh);
+    }
+
+    if (onProgress) onProgress(1);
+  }
 
   // =========================================================
   // 9. ATMOSPHERIC DUST MOTES & WORKSHOP EMBERS
   // =========================================================
-  const moteCount = 240;
+  const moteCount = 90;
   const motePos = new Float32Array(moteCount * 3);
   for (let i = 0; i < moteCount; i++) {
-    motePos[i * 3] = (rng() - 0.5) * 115;
+    motePos[i * 3] = (rng() - 0.5) * 110;
     motePos[i * 3 + 1] = 0.6 + rng() * 6.5;
-    motePos[i * 3 + 2] = (rng() - 0.5) * 115;
+    motePos[i * 3 + 2] = (rng() - 0.5) * 110;
   }
   const moteGeo = new THREE.BufferGeometry();
   moteGeo.setAttribute('position', new THREE.BufferAttribute(motePos, 3));
@@ -1502,7 +2003,6 @@ export function buildHighQualityWorld(scene, renderer, isSoftwareGl) {
   const motePoints = new THREE.Points(moteGeo, moteMat);
   scene.add(motePoints);
 
-  // Rising embers above workshop burn barrel
   const emberCount = 28;
   const emberPos = new Float32Array(emberCount * 3);
   const emberLife = new Float32Array(emberCount);
@@ -1526,7 +2026,6 @@ export function buildHighQualityWorld(scene, renderer, isSoftwareGl) {
   const MAX_ARENA_RADIUS = 74;
 
   function resolveWorldCollision(pos, entityRadius = 0.5) {
-    // Clamp inside valley playable perimeter
     const r = Math.hypot(pos.x, pos.z);
     if (r > MAX_ARENA_RADIUS) {
       const s = MAX_ARENA_RADIUS / r;
@@ -1534,49 +2033,63 @@ export function buildHighQualityWorld(scene, renderer, isSoftwareGl) {
       pos.z *= s;
     }
 
-    for (const ob of obstacles) {
-      if (ob.type === 'circle') {
-        const dx = pos.x - ob.x;
-        const dz = pos.z - ob.z;
-        const minDist = ob.radius + entityRadius;
-        const dSq = dx * dx + dz * dz;
-        if (dSq < minDist * minDist && dSq > 1e-8) {
-          const d = Math.sqrt(dSq);
-          const push = (minDist - d) / d;
-          pos.x += dx * push;
-          pos.z += dz * push;
-        }
-      } else {
-        // Transform position into box local space
-        const dx = pos.x - ob.x;
-        const dz = pos.z - ob.z;
-        const lx = dx * ob.cos - dz * ob.sin;
-        const lz = dx * ob.sin + dz * ob.cos;
+    const pad = entityRadius + 0.05;
+    const gx0 = Math.floor((pos.x - pad) / GRID_CELL);
+    const gx1 = Math.floor((pos.x + pad) / GRID_CELL);
+    const gz0 = Math.floor((pos.z - pad) / GRID_CELL);
+    const gz1 = Math.floor((pos.z + pad) / GRID_CELL);
+    const stamp = ++collisionStamp;
 
-        const cx = Math.max(-ob.hw, Math.min(ob.hw, lx));
-        const cz = Math.max(-ob.hd, Math.min(ob.hd, lz));
-        const px = lx - cx;
-        const pz = lz - cz;
-        const dSq = px * px + pz * pz;
+    for (let gz = gz0; gz <= gz1; gz++) {
+      for (let gx = gx0; gx <= gx1; gx++) {
+        const bucket = spatialGrid.get(((gx + 64) << 10) | (gz + 64));
+        if (!bucket) continue;
+        for (let i = 0; i < bucket.length; i++) {
+          const ob = bucket[i];
+          if (ob._stamp === stamp) continue;
+          ob._stamp = stamp;
 
-        if (dSq < entityRadius * entityRadius) {
-          let pushLx = 0;
-          let pushLz = 0;
-          if (dSq > 1e-8) {
-            const d = Math.sqrt(dSq);
-            const pen = entityRadius - d;
-            pushLx = (px / d) * pen;
-            pushLz = (pz / d) * pen;
+          if (ob.type === 'circle') {
+            const dx = pos.x - ob.x;
+            const dz = pos.z - ob.z;
+            const minDist = ob.radius + entityRadius;
+            const dSq = dx * dx + dz * dz;
+            if (dSq < minDist * minDist && dSq > 1e-8) {
+              const d = Math.sqrt(dSq);
+              const push = (minDist - d) / d;
+              pos.x += dx * push;
+              pos.z += dz * push;
+            }
           } else {
-            // Center is inside box: push out along nearest edge
-            const penX = ob.hw - Math.abs(lx) + entityRadius;
-            const penZ = ob.hd - Math.abs(lz) + entityRadius;
-            if (penX < penZ) pushLx = lx >= 0 ? penX : -penX;
-            else pushLz = lz >= 0 ? penZ : -penZ;
+            const dx = pos.x - ob.x;
+            const dz = pos.z - ob.z;
+            const lx = dx * ob.cos - dz * ob.sin;
+            const lz = dx * ob.sin + dz * ob.cos;
+
+            const cx = Math.max(-ob.hw, Math.min(ob.hw, lx));
+            const cz = Math.max(-ob.hd, Math.min(ob.hd, lz));
+            const px = lx - cx;
+            const pz = lz - cz;
+            const dSq = px * px + pz * pz;
+
+            if (dSq < entityRadius * entityRadius) {
+              let pushLx = 0;
+              let pushLz = 0;
+              if (dSq > 1e-8) {
+                const d = Math.sqrt(dSq);
+                const pen = entityRadius - d;
+                pushLx = (px / d) * pen;
+                pushLz = (pz / d) * pen;
+              } else {
+                const penX = ob.hw - Math.abs(lx) + entityRadius;
+                const penZ = ob.hd - Math.abs(lz) + entityRadius;
+                if (penX < penZ) pushLx = lx >= 0 ? penX : -penX;
+                else pushLz = lz >= 0 ? penZ : -penZ;
+              }
+              pos.x += pushLx * ob.cosW - pushLz * ob.sinW;
+              pos.z += pushLx * ob.sinW + pushLz * ob.cosW;
+            }
           }
-          // Rotate push vector back to world space
-          pos.x += pushLx * ob.cosW - pushLz * ob.sinW;
-          pos.z += pushLx * ob.sinW + pushLz * ob.cosW;
         }
       }
     }
@@ -1595,8 +2108,10 @@ export function buildHighQualityWorld(scene, renderer, isSoftwareGl) {
   function updateEnvironment(elapsed, delta, playerPos) {
     skyUniforms.uTime.value = elapsed;
     windUniform.uTime.value = elapsed;
+    if (playerPos) {
+      windUniform.uCamPos.value.copy(playerPos);
+    }
 
-    // Cache static directional shadow map and only re-bake when player moves > 1.5m
     if (sunLight.castShadow && playerPos) {
       const dx = playerPos.x - lastShadowX;
       const dz = playerPos.z - lastShadowZ;
@@ -1612,7 +2127,6 @@ export function buildHighQualityWorld(scene, renderer, isSoftwareGl) {
       }
     }
 
-    // Flicker warm halos & glow pools without per-frame PointLight shader cost
     const flicker = Math.sin(elapsed * 13.7) * 0.14 + Math.cos(elapsed * 23.1) * 0.09;
     burnHalo.scale.setScalar(2.25 + flicker);
     warmPoolMat.opacity = 0.34 + flicker * 0.15;
@@ -1621,7 +2135,6 @@ export function buildHighQualityWorld(scene, renderer, isSoftwareGl) {
       lampHalos[i].scale.setScalar(lampScale);
     }
 
-    // Animate burn barrel rising embers
     const eAttr = emberGeo.attributes.position;
     for (let i = 0; i < emberCount; i++) {
       emberLife[i] += delta * 0.55;
@@ -1636,8 +2149,6 @@ export function buildHighQualityWorld(scene, renderer, isSoftwareGl) {
       }
     }
     eAttr.needsUpdate = true;
-
-    // Gentle sunlit dust drift
     motePoints.rotation.y = elapsed * 0.012;
   }
 
@@ -1645,13 +2156,15 @@ export function buildHighQualityWorld(scene, renderer, isSoftwareGl) {
     obstacles,
     worldColliders,
     bulletColliders,
+    loadLibraryAssets,
     resolveWorldCollision,
     isPositionClear,
     updateEnvironment,
     zoneMarkers: [
-      { name: 'WORKSHOP', x: -42, z: 0, color: '#f6ad55' },
-      { name: 'TEMPLE', x: 45, z: 0, color: '#f6e05e' },
-      { name: 'FOREST', x: 18, z: -48, color: '#68d391' }
+      { name: 'OUTPOST', x: -42, z: -4, color: '#f6ad55' },
+      { name: 'TEMPLE', x: 46, z: 0, color: '#f6e05e' },
+      { name: 'RUINS', x: 0, z: -38, color: '#68d391' },
+      { name: 'CRASH', x: -24, z: 33, color: '#63b3ed' }
     ]
   };
 }

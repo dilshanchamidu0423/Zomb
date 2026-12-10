@@ -54,7 +54,24 @@ function sampleNoiseLUT(lut, x, z) {
   return a + (b - a) * tz;
 }
 
-// Smooth, continuous terrain heightfield across roads, workshop/house pad, temple terrace + stairs, clearings, and outer hills
+// Smooth, continuous terrain heightfield across roads, workshop/house pad, temple terrace + stairs, launchpad, creek, clearings, and outer hills
+export const LAUNCHPAD_POS = { x: 34, z: 38 };
+
+export function getCreekFactor(x, z) {
+  // Gentle meandering creek curving along the southern & north-eastern woods (clear of roads & buildings)
+  const southCurveZ = 25.5 + Math.sin(x * 0.11) * 3.8;
+  const inSouthSpan = smoothstep(-16, -8, x) * (1 - smoothstep(14, 22, x));
+  const dSouth = Math.abs(z - southCurveZ);
+  const southMask = (1 - smoothstep(1.3, 3.6, dSouth)) * inSouthSpan;
+
+  const neCurveX = 24.5 + Math.sin(z * 0.13) * 3.5;
+  const inNeSpan = (1 - smoothstep(-25, -21, z)) * smoothstep(-48, -42, z);
+  const dNe = Math.abs(x - neCurveX);
+  const neMask = (1 - smoothstep(1.2, 3.3, dNe)) * inNeSpan;
+
+  return Math.max(southMask, neMask);
+}
+
 export function getTerrainHeight(x, z) {
   // 1. Temple Terrace (East: x in [28, 62], z in [-22, 22]) with walkable stairs at x in [21.5, 28], z in [-4.5, 4.5]
   const tx = smoothstep(26.8, 28.2, x) * (1 - smoothstep(61.5, 63.2, x));
@@ -72,13 +89,21 @@ export function getTerrainHeight(x, z) {
   const wz = smoothstep(-24.0, -22.2, z) * (1 - smoothstep(21.2, 22.8, z));
   const workshopPad = wx * wz * 0.08;
 
-  // 3. Flat clearings for North Ruin Sanctuary (0, -38) and South-West Crash Site (-24, 33)
+  // 3. Dedicated Sci-Fi Teleporter Launchpad Clearing (South-East Perimeter: (34, 38))
+  const lpDist = Math.hypot(x - LAUNCHPAD_POS.x, z - LAUNCHPAD_POS.z);
+  const launchpadMask = 1 - smoothstep(8.2, 13.8, lpDist);
+  const launchpadPad = launchpadMask * 0.36;
+
+  // 4. Flat clearings for North Ruin Sanctuary (0, -38) and South-West Crash Site (-24, 33)
   const northDist = Math.hypot(x, z + 38);
   const northClearingMask = 1 - smoothstep(10.5, 17.5, northDist);
   const crashDist = Math.hypot(x + 24, z - 33);
   const crashClearingMask = 1 - smoothstep(6.5, 12.5, crashDist);
 
-  // 4. Natural rolling forest ground outside central crossroads, pads, & clearings
+  // 5. Shallow Creek Water Basins
+  const creekMask = getCreekFactor(x, z);
+
+  // 6. Natural rolling forest ground outside central crossroads, pads, & clearings
   const dist = Math.hypot(x, z);
   const roadClear = smoothstep(5.5, 11.0, Math.abs(z)) * smoothstep(5.5, 11.0, Math.abs(x));
   const centerFlat = smoothstep(24, 46, dist);
@@ -89,14 +114,16 @@ export function getTerrainHeight(x, z) {
     roadClear *
     (1 - terraceMask) *
     (1 - wx * wz) *
+    (1 - launchpadMask) *
     (1 - northClearingMask) *
-    (1 - crashClearingMask);
+    (1 - crashClearingMask) *
+    (1 - creekMask);
 
-  // 5. Outer Valley Rim Mountains (r > 78m) framing the horizon
+  // 7. Outer Valley Rim Mountains (r > 78m) framing the horizon
   const rim = smoothstep(76, 145, dist);
   const outerRidge = rim > 0 ? rim * rim * (14 + sampleNoiseLUT(rimNoiseLUT, x, z) * 18) : 0;
 
-  return Math.max(templeHeight, workshopPad) + rollingHills + outerRidge;
+  return Math.max(templeHeight, workshopPad, launchpadPad) + rollingHills + outerRidge - creekMask * 0.34;
 }
 
 function toMergeable(geo) {
@@ -347,19 +374,21 @@ export function buildHighQualityWorld(scene, renderer, isSoftwareGl) {
   scene.add(bounceLight);
 
   // =========================================================
-  // 3. SCULPTED TERRAIN WITH PRE-BAKED AO & FOREST TRAILS
+  // 3. SCULPTED TERRAIN WITH PBR MULTI-BIOME SPLATTING & WATER BASINS
   // =========================================================
   const terrainSize = 340;
-  const terrainSegs = 76;
+  const terrainSegs = 120;
   const terrainGeo = new THREE.PlaneGeometry(terrainSize, terrainSize, terrainSegs, terrainSegs);
   terrainGeo.rotateX(-Math.PI / 2);
 
   const tPos = terrainGeo.attributes.position;
   const tColors = new Float32Array(tPos.count * 3);
-  const cRoad = new THREE.Color(0x5a5e63);
-  const cEarth = new THREE.Color(0x7c745c);
-  const cGrass = new THREE.Color(0x526b3b);
-  const cDeepMoss = new THREE.Color(0x3f542d);
+  const tSplat = new Float32Array(tPos.count * 4); // x: rock/tundra, y: mud/trail, z: mossyConcrete, w: wetWaterMask
+  const cRoad = new THREE.Color(0x767a7e);
+  const cEarth = new THREE.Color(0x9c8b6d);
+  const cGrass = new THREE.Color(0x8aa860);
+  const cDeepMoss = new THREE.Color(0x668245);
+  const cWetBed = new THREE.Color(0x283635);
   const cTemp = new THREE.Color();
 
   for (let i = 0; i < tPos.count; i++) {
@@ -375,48 +404,248 @@ export function buildHighQualityWorld(scene, renderer, isSoftwareGl) {
     const onNorthArenaFloor = Math.hypot(x, z + 38) < 10.5;
     const onCrashTrail = Math.abs(x + z * 0.72) < 3.0 && z > 10 && z < 34;
     const onCenterPlaza = Math.hypot(x, z) < 13.5;
+    const lpDist = Math.hypot(x - LAUNCHPAD_POS.x, z - LAUNCHPAD_POS.z);
+    const onLaunchpad = 1 - smoothstep(7.2, 11.5, lpDist);
+    // Trail linking SE crossroads (12, 14) -> Launchpad (34, 38)
+    const lpTrailDist = Math.abs((x - 10) * 0.72 - (z - 12) * 0.69);
+    const onLaunchTrail = (1 - smoothstep(1.8, 3.8, lpTrailDist)) * smoothstep(10, 16, x) * (1 - smoothstep(32, 38, x));
+    const onWorkshopYard = x < -20 && x > -60 && Math.abs(z) < 26 ? 1.0 : 0.0;
+    const creekMask = getCreekFactor(x, z);
 
     const macro = tileableFbm((x + 170) / 340, (z + 170) / 340, 10, 3, 33);
     if (onMainRoad || onCenterPlaza) {
-      cTemp.copy(cRoad).lerp(cEarth, macro * 0.35);
-    } else if (onNorthTrail || onNorthArenaFloor || onCrashTrail) {
-      cTemp.copy(cEarth).lerp(cGrass, 0.25 + macro * 0.25);
-    } else if (x < -20 && x > -60 && Math.abs(z) < 26) {
-      cTemp.copy(cEarth).lerp(cRoad, 0.5);
+      cTemp.copy(cRoad).lerp(cEarth, macro * 0.25);
+    } else if (onNorthTrail || onNorthArenaFloor || onCrashTrail || onLaunchTrail) {
+      cTemp.copy(cEarth).lerp(cGrass, 0.22 + macro * 0.22);
+    } else if (onWorkshopYard > 0.5 || onLaunchpad > 0.35) {
+      cTemp.copy(cRoad).lerp(cEarth, 0.35);
     } else {
       cTemp.copy(cGrass).lerp(cDeepMoss, macro);
-      if (y > 2.2) cTemp.lerp(cDeepMoss, 0.45);
+      if (y > 2.2) cTemp.lerp(cDeepMoss, 0.38);
+    }
+
+    if (creekMask > 0.05) {
+      cTemp.lerp(cWetBed, creekMask * 0.85);
     }
 
     let ao = 1.0;
     if (x > -53 && x < -31 && Math.abs(z) < 9.2) ao *= 0.72;
-    if (x > -48 && x < -35 && z > -20 && z < -9) ao *= 0.78; // under Undead House eaves
+    if (x > -48 && x < -35 && z > -20 && z < -9) ao *= 0.78;
     if (Math.abs(x - 27.5) < 2.2 && Math.abs(z) > 4.5 && Math.abs(z) < 22) ao *= 0.74;
     if (Math.hypot(x, z) > 30 && Math.abs(z) > 8 && (x > -18 || x < -58)) ao *= 0.88;
 
     tColors[i * 3] = cTemp.r * ao;
     tColors[i * 3 + 1] = cTemp.g * ao;
     tColors[i * 3 + 2] = cTemp.b * ao;
+
+    const rockTundra = Math.min(1, Math.max(0, (y - 1.1) * 0.35 + (macro - 0.52) * 0.9));
+    const mudTrail = Math.min(1, Math.max(onNorthTrail ? 0.85 : 0, onCrashTrail ? 0.85 : 0, onLaunchTrail * 0.9, onNorthArenaFloor ? 0.5 : 0));
+    const mossConcrete = Math.min(1, Math.max(onWorkshopYard * 0.9, onLaunchpad * 0.95, onCenterPlaza ? 0.45 : 0));
+    tSplat[i * 4] = rockTundra;
+    tSplat[i * 4 + 1] = mudTrail;
+    tSplat[i * 4 + 2] = mossConcrete;
+    tSplat[i * 4 + 3] = creekMask;
   }
   terrainGeo.setAttribute('color', new THREE.BufferAttribute(tColors, 3));
+  terrainGeo.setAttribute('aSplat', new THREE.BufferAttribute(tSplat, 4));
   terrainGeo.computeVertexNormals();
 
+  // Splat uniforms initialized with lightweight procedural maps, hot-swapped at 1024px when ground PBR GLBs stream!
+  const splatUniforms = {
+    uTime: { value: 0 },
+    uTexPine: { value: tex.forestFloor.map },
+    uNormPine: { value: tex.forestFloor.normalMap },
+    uTexRock: { value: tex.templeStone.map },
+    uNormRock: { value: tex.templeStone.normalMap },
+    uTexTundra: { value: tex.wood.map },
+    uTexMud: { value: tex.forestFloor.map },
+    uTexMossConcrete: { value: tex.concrete.map },
+    uNormMossConcrete: { value: tex.concrete.normalMap },
+    uUseExtracted: { value: 0.0 }
+  };
+  animatedShaderUniforms.push(splatUniforms);
+
   const terrainMat = new THREE.MeshStandardMaterial({
-    map: tex.forestFloor.map,
     normalMap: tex.forestFloor.normalMap,
-    normalScale: new THREE.Vector2(1.25, 1.25),
+    normalScale: new THREE.Vector2(1.45, 1.45),
     roughnessMap: tex.forestFloor.roughnessMap,
-    roughness: 0.92,
+    roughness: 0.90,
     metalness: 0.04,
-    envMapIntensity: 0,
+    envMapIntensity: 0.30,
     vertexColors: true
   });
+  terrainMat.customProgramCacheKey = () => 'dz_terrain_splat_v3';
+  terrainMat.onBeforeCompile = (shader) => {
+    shader.uniforms.uTime = splatUniforms.uTime;
+    shader.uniforms.uTexPine = splatUniforms.uTexPine;
+    shader.uniforms.uNormPine = splatUniforms.uNormPine;
+    shader.uniforms.uTexRock = splatUniforms.uTexRock;
+    shader.uniforms.uNormRock = splatUniforms.uNormRock;
+    shader.uniforms.uTexTundra = splatUniforms.uTexTundra;
+    shader.uniforms.uTexMud = splatUniforms.uTexMud;
+    shader.uniforms.uTexMossConcrete = splatUniforms.uTexMossConcrete;
+    shader.uniforms.uNormMossConcrete = splatUniforms.uNormMossConcrete;
+    shader.uniforms.uUseExtracted = splatUniforms.uUseExtracted;
+
+    shader.vertexShader =
+      `
+      attribute vec4 aSplat;
+      varying vec4 vSplat;
+      varying vec3 vTerrainWorldPos;
+      varying vec3 vTerrainWorldNormal;
+      ` + shader.vertexShader;
+
+    shader.vertexShader = shader.vertexShader.replace(
+      '#include <begin_vertex>',
+      `
+      #include <begin_vertex>
+      vSplat = aSplat;
+      vTerrainWorldPos = (modelMatrix * vec4(position, 1.0)).xyz;
+      vTerrainWorldNormal = normalize(mat3(modelMatrix) * normal);
+      `
+    );
+
+    shader.fragmentShader =
+      `
+      uniform float uTime;
+      uniform sampler2D uTexPine;
+      uniform sampler2D uNormPine;
+      uniform sampler2D uTexRock;
+      uniform sampler2D uNormRock;
+      uniform sampler2D uTexTundra;
+      uniform sampler2D uTexMud;
+      uniform sampler2D uTexMossConcrete;
+      uniform sampler2D uNormMossConcrete;
+      uniform float uUseExtracted;
+      varying vec4 vSplat;
+      varying vec3 vTerrainWorldPos;
+      varying vec3 vTerrainWorldNormal;
+      ` + shader.fragmentShader;
+
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <map_fragment>',
+      `
+      #include <map_fragment>
+      vec2 wUvPine = vTerrainWorldPos.xz * 0.255;
+      vec2 wUvPineMacro = mat2(0.8, -0.6, 0.6, 0.8) * (vTerrainWorldPos.xz * 0.085);
+      vec2 wUvRock = vTerrainWorldPos.xz * 0.175;
+      vec2 wUvConc = vTerrainWorldPos.xz * 0.24;
+
+      vec3 cPine = mix(texture2D(uTexPine, wUvPine).rgb, texture2D(uTexPine, wUvPineMacro).rgb, 0.36);
+      vec3 cRock = texture2D(uTexRock, wUvRock).rgb;
+      vec3 cTundra = texture2D(uTexTundra, wUvRock * 0.78).rgb;
+      vec3 cMud = texture2D(uTexMud, wUvPine * 0.86).rgb;
+      vec3 cConc = texture2D(uTexMossConcrete, wUvConc).rgb;
+
+      float slopeMask = smoothstep(0.10, 0.34, 1.0 - vTerrainWorldNormal.y);
+      float rockBlend = clamp(max(slopeMask, vSplat.x * 0.75), 0.0, 1.0);
+      float highTundra = smoothstep(3.2, 8.5, vTerrainWorldPos.y);
+
+      vec3 biomeRgb = mix(cPine, cRock, rockBlend * 0.84);
+      biomeRgb = mix(biomeRgb, cTundra, highTundra * 0.76);
+      biomeRgb = mix(biomeRgb, cMud, clamp(vSplat.y, 0.0, 1.0) * 0.86);
+      biomeRgb = mix(biomeRgb, cConc, clamp(vSplat.z, 0.0, 1.0) * 0.92);
+
+      float grassBiomeMask = clamp((1.0 - rockBlend) * (1.0 - highTundra) * (1.0 - clamp(vSplat.y, 0.0, 1.0)) * (1.0 - clamp(vSplat.z, 0.0, 1.0)), 0.0, 1.0);
+      vec3 meadowTint = mix(vec3(1.0), vec3(0.86, 1.12, 0.72), grassBiomeMask);
+
+      // Blend extracted 1024px PBR ground albedo smoothly over vertex AO/tint without double-darkening
+      diffuseColor.rgb = mix(diffuseColor.rgb, biomeRgb * meadowTint * (0.94 + diffuseColor.rgb * 0.68), 0.76 + uUseExtracted * 0.24);
+
+      // Wet creek bed darkening & shimmer
+      float wetBed = clamp(vSplat.w, 0.0, 1.0);
+      diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.45, 0.54, 0.52), wetBed * 0.78);
+      `
+    );
+
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <normal_fragment_maps>',
+      `
+      #include <normal_fragment_maps>
+      if (uUseExtracted > 0.5) {
+        vec3 nPine = texture2D(uNormPine, vTerrainWorldPos.xz * 0.255).xyz * 2.0 - 1.0;
+        vec3 nRock = texture2D(uNormRock, vTerrainWorldPos.xz * 0.175).xyz * 2.0 - 1.0;
+        vec3 nConc = texture2D(uNormMossConcrete, vTerrainWorldPos.xz * 0.24).xyz * 2.0 - 1.0;
+        float sMaskN = smoothstep(0.10, 0.34, 1.0 - vTerrainWorldNormal.y);
+        vec3 nMix = mix(nPine, nRock, clamp(max(sMaskN, vSplat.x * 0.75), 0.0, 1.0));
+        nMix = mix(nMix, nConc, clamp(vSplat.z, 0.0, 1.0));
+        vec3 wPerturb = vec3(nMix.x * 0.42, 0.0, nMix.y * 0.42);
+        normal = normalize(normal + (viewMatrix * vec4(wPerturb, 0.0)).xyz);
+      }
+      `
+    );
+
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <roughnessmap_fragment>',
+      `
+      #include <roughnessmap_fragment>
+      float creekWet = clamp(vSplat.w, 0.0, 1.0);
+      float shimmer = 0.03 * sin(vTerrainWorldPos.x * 3.8 + uTime * 2.2) * cos(vTerrainWorldPos.z * 3.4 - uTime * 1.8);
+      roughnessFactor = mix(roughnessFactor, clamp(0.08 + shimmer, 0.04, 0.16), smoothstep(0.28, 0.85, creekWet));
+      `
+    );
+  };
+
   const terrainMesh = new THREE.Mesh(terrainGeo, terrainMat);
   terrainMesh.receiveShadow = true;
   terrainMesh.matrixAutoUpdate = false;
   terrainMesh.updateMatrix();
   scene.add(terrainMesh);
   worldColliders.push(terrainMesh);
+
+  // Translucent Reflective Water Surface Ribbons inside Shallow Creek Basins
+  const waterUniform = { uTime: { value: 0 } };
+  animatedShaderUniforms.push(waterUniform);
+  const waterMat = new THREE.MeshStandardMaterial({
+    color: 0x2c575c,
+    roughness: 0.06,
+    metalness: 0.28,
+    envMapIntensity: 1.35,
+    transparent: true,
+    opacity: 0.74,
+    depthWrite: false
+  });
+  waterMat.onBeforeCompile = (shader) => {
+    shader.uniforms.uTime = waterUniform.uTime;
+    shader.vertexShader = 'uniform float uTime;\nvarying vec3 vWatPos;\n' + shader.vertexShader;
+    shader.vertexShader = shader.vertexShader.replace(
+      '#include <begin_vertex>',
+      `
+      #include <begin_vertex>
+      vWatPos = (modelMatrix * vec4(position, 1.0)).xyz;
+      transformed.y += sin(vWatPos.x * 2.1 + uTime * 2.4) * 0.012 + cos(vWatPos.z * 2.5 - uTime * 1.9) * 0.012;
+      `
+    );
+    shader.fragmentShader = 'uniform float uTime;\nvarying vec3 vWatPos;\n' + shader.fragmentShader;
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <roughnessmap_fragment>',
+      `
+      #include <roughnessmap_fragment>
+      float rip = sin(vWatPos.x * 6.5 + uTime * 3.1) * cos(vWatPos.z * 6.2 - uTime * 2.7);
+      roughnessFactor = clamp(0.05 + rip * 0.03, 0.02, 0.12);
+      `
+    );
+  };
+  const waterPools = [];
+  for (let wx = -14; wx <= 18; wx += 4.5) {
+    const wz = 25.5 + Math.sin(wx * 0.11) * 3.8;
+    const wg = new THREE.CircleGeometry(2.6, 18);
+    wg.rotateX(-Math.PI / 2);
+    pushTransformed(waterPools, wg, wx, -0.11, wz, 0, 0, 0, 1.25, 1, 0.85);
+    wg.dispose();
+  }
+  for (let wz = -46; wz <= -22; wz += 4.2) {
+    const wx = 24.5 + Math.sin(wz * 0.13) * 3.5;
+    const wg = new THREE.CircleGeometry(2.3, 18);
+    wg.rotateX(-Math.PI / 2);
+    pushTransformed(waterPools, wg, wx, -0.11, wz, 0, 0, 0, 0.85, 1, 1.2);
+    wg.dispose();
+  }
+  const waterMesh = new THREE.Mesh(mergeGroup(waterPools), waterMat);
+  waterPools.forEach((g) => g.dispose());
+  waterMesh.matrixAutoUpdate = false;
+  waterMesh.updateMatrix();
+  scene.add(waterMesh);
 
   // Coarse 42x42 invisible terrain raycast proxy for instant gunshot hits
   const terrainProxyGeo = new THREE.PlaneGeometry(terrainSize, terrainSize, 42, 42);
@@ -681,15 +910,15 @@ export function buildHighQualityWorld(scene, renderer, isSoftwareGl) {
     addCircleObstacle(sx, sz, 0.85);
   }
 
-  // Smoldering Burn Barrel outside Workshop Entrance
+  // Hearth / Burn Pit outside Workshop Entrance (Stone_fireplace LOD streams around this pit in Stage 2)
   const burnX = -29.2;
   const burnZ = 7.8;
-  pushTransformed(wsIron, new THREE.CylinderGeometry(0.42, 0.42, 1.05, 22, 1, true), burnX, 0.58, burnZ);
-  addCircleObstacle(burnX, burnZ, 0.65);
+  const burnGroundY = getTerrainHeight(burnX, burnZ);
+  addCircleObstacle(burnX, burnZ, 0.85);
 
   const emberGlowMat = new THREE.MeshBasicMaterial({ color: 0xff6b24 });
-  const emberBed = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.36, 0.12, 18), emberGlowMat);
-  emberBed.position.set(burnX, 0.75, burnZ);
+  const emberBed = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.42, 0.12, 16), emberGlowMat);
+  emberBed.position.set(burnX, burnGroundY + 0.30, burnZ);
   scene.add(emberBed);
 
   const glowSpriteMat = new THREE.SpriteMaterial({
@@ -873,32 +1102,23 @@ export function buildHighQualityWorld(scene, renderer, isSoftwareGl) {
   shrinePool.position.set(buddhaTerraceX, tpBaseY + 0.06, buddhaTerraceZ);
   scene.add(shrinePool);
 
-  // Carved Stone Lanterns (Pahan Kanu) along path to Temple Stairs & North Sanctuary Trail
+  // Stone Lantern Anchors (Halos & Physics ready immediately; Japanese_Stone_Lantern GLBs stream in Stage 2)
   const lampHalos = [];
   const lanternCoords = [
     [15.5, -4.6], [15.5, 4.6], [19.8, -5.0], [19.8, 5.0],
     [-4.2, -25.0], [4.2, -25.0], [-4.4, -34.5], [4.4, -34.5],
-    [-33.5, -10.2] // porch lantern outside Undead House
+    [-33.5, -10.2],
+    [27.2, 34.0], [36.8, 29.8] // Perimeter trail leading onto Teleporter Launchpad
   ];
   for (const [lx, lz] of lanternCoords) {
     const ly = getTerrainHeight(lx, lz);
-    pushTransformed(tpStone, new THREE.BoxGeometry(0.65, 0.25, 0.65), lx, ly + 0.12, lz);
-    pushTransformed(tpStone, new THREE.CylinderGeometry(0.16, 0.22, 1.35, 14), lx, ly + 0.9, lz);
-    pushTransformed(tpStone, new THREE.BoxGeometry(0.56, 0.52, 0.56), lx, ly + 1.82, lz);
-    pushTransformed(tpStone, new THREE.ConeGeometry(0.48, 0.36, 4), lx, ly + 2.26, lz, 0, Math.PI / 4, 0);
-    const lGlow = new THREE.Mesh(
-      new THREE.BoxGeometry(0.28, 0.28, 0.28),
-      new THREE.MeshBasicMaterial({ color: 0xffd27a })
-    );
-    lGlow.position.set(lx, ly + 1.82, lz);
-    scene.add(lGlow);
     const lHalo = new THREE.Sprite(glowSpriteMat);
-    lHalo.position.set(lx, ly + 1.84, lz);
-    lHalo.scale.set(1.4, 1.4, 1);
+    lHalo.position.set(lx, ly + 1.68, lz);
+    lHalo.scale.set(1.35, 1.35, 1);
     scene.add(lHalo);
     lampHalos.push(lHalo);
-    addCircleObstacle(lx, lz, 0.45);
-    addProxyBox(lx, ly + 1.1, lz, 0.65, 2.2, 0.65);
+    addCircleObstacle(lx, lz, 0.48);
+    addProxyBox(lx, ly + 1.1, lz, 0.68, 2.2, 0.68);
   }
 
   addProxyBox(45, 0.62, 0, 34, 1.35, 44);
@@ -910,29 +1130,16 @@ export function buildHighQualityWorld(scene, renderer, isSoftwareGl) {
   // =========================================================
   // 6. CROSSROADS TACTICAL COVER & MOSSY GRANITE BOULDERS (ගල්)
   // =========================================================
-  const coverWood = [];
-  const coverStone = [];
-  const crateSpots = [
-    [-10.5, -5.5, 0.4], [-9.2, -5.8, -0.2], [9.5, 6.2, 0.5], [11.2, -6.5, -0.35],
-    [-6.5, 11.2, 0.2], [6.8, -11.5, 0.7]
-  ];
-  for (const [cx, cz, ry] of crateSpots) {
-    const cy = getTerrainHeight(cx, cz);
-    pushTransformed(coverWood, new THREE.BoxGeometry(1.45, 1.3, 1.45), cx, cy + 0.65, cz, 0, ry, 0);
-    addBoxObstacle(cx, cz, 1.55, 1.55, ry);
-    addProxyBox(cx, cy + 0.65, cz, 1.45, 1.3, 1.45, ry);
-  }
+  // Tactical Barrier Anchors (Collision & Bullet Proxy immediate; Industrial Concrete Sheet & Column GLBs stream in Stage 2)
   const barrierSpots = [
-    [-14.5, 4.8, 1.35], [13.5, 2.2, 1.42], [2.5, 15.5, 0.15], [-3.2, -16.5, -0.18]
+    [-14.5, 4.8, 1.35], [13.5, 2.2, 1.42], [2.5, 15.5, 0.15], [-3.2, -16.5, -0.18],
+    [25.8, 37.5, 0.72], [39.2, 28.8, -0.45]
   ];
   for (const [bx, bz, ry] of barrierSpots) {
     const by = getTerrainHeight(bx, bz);
-    pushTransformed(coverStone, new THREE.BoxGeometry(3.4, 1.15, 0.85), bx, by + 0.56, bz, 0, ry, 0);
-    addBoxObstacle(bx, bz, 3.5, 0.95, ry);
+    addBoxObstacle(bx, bz, 3.45, 0.92, ry);
     addProxyBox(bx, by + 0.56, bz, 3.4, 1.15, 0.85, ry);
   }
-  addMerged(coverWood, woodMat);
-  addMerged(coverStone, concreteMat);
 
   const rng = seededRand(2026);
   const dummy = new THREE.Object3D();
@@ -946,7 +1153,7 @@ export function buildHighQualityWorld(scene, renderer, isSoftwareGl) {
   boulderMesh.receiveShadow = true;
 
   let bIdx = 0;
-  for (let attempt = 0; attempt < 340 && bIdx < boulderCount; attempt++) {
+  for (let attempt = 0; attempt < 360 && bIdx < boulderCount; attempt++) {
     const ang = rng() * Math.PI * 2;
     const dist = 15 + rng() * 68;
     const bx = Math.cos(ang) * dist;
@@ -956,6 +1163,8 @@ export function buildHighQualityWorld(scene, renderer, isSoftwareGl) {
     if (bx > -58 && bx < -20 && Math.abs(bz) < 23) continue;
     if (bx > 21 && bx < 64 && Math.abs(bz) < 24) continue;
     if (Math.hypot(bx + 24, bz - 33) < 6.5) continue;
+    if (Math.hypot(bx - LAUNCHPAD_POS.x, bz - LAUNCHPAD_POS.z) < 14.5) continue;
+    if (getCreekFactor(bx, bz) > 0.14) continue;
 
     const by = getTerrainHeight(bx, bz);
     const sx = 0.72 + rng() * 1.45;
@@ -1000,36 +1209,176 @@ export function buildHighQualityWorld(scene, renderer, isSoftwareGl) {
   });
 
   // =========================================================
-  // 8. LIBRARY 3D ASSET LOADER & REBUILT ENVIRONMENT BUILDER
+  // 7B. DEDICATED TELEPORTER LAUNCHPAD & EXTRACTION BEACON (SE: 34, 38)
   // =========================================================
-  const PROPS_LIB = {
-    temple: './library/props/Stylized_Low_Poly_Ancient_Temple___Game_Ready_with_LODs/temple.glb',
-    undeadHouse: './library/props/RTS_Undead_House_Lv2/rts_undead_house_lv2_proto_series.glb',
-    buddha: './library/props/STATUE_OF_BUDDHA/theappxr_Statua_Budda_NODRACO_standard.glb',
-    spaceship: './library/props/Low/low_poly_sci_fi_spaceship.glb',
-    treeFan1: './library/props/FantasyAssets/fantasyassets_vol3_trees_and_bushes_1.glb',
-    treeFan2: './library/props/FantasyAssets/fantasyassets_vol3_trees_and_bushes_2.glb',
-    treeFan3: './library/props/FantasyAssets/fantasyassets_vol3_trees_and_bushes_3.glb',
-    bushFan5: './library/props/FantasyAssets/fantasyassets_vol3_trees_and_bushes_5.glb',
-    bushFan6: './library/props/FantasyAssets/fantasyassets_vol3_trees_and_bushes_6.glb',
-    treePoplar: './library/props/Fall_Grijze_Populier_Tree_2K/fall_grijze_populier_tree_2k.glb',
-    treePineScan: './library/props/Lowpoly_Scan_Trees_Pack_Part_2__Pine_w__Graffiti/lowpoly_scan_trees_pack_part_2_pine_w_graffiti.glb',
-    treesWeb6: './library/props/Low_poly_trees__flowers_and_grass/low_poly_trees_flowers_and_grass_web_6.glb',
-    treeFree1: './library/props/Low_Poly_Trees_Free/low_poly_trees_free_1.glb',
-    treeFree2: './library/props/Low_Poly_Trees_Free/low_poly_trees_free_2.glb',
-    treeFree3: './library/props/Low_Poly_Trees_Free/low_poly_trees_free_3.glb',
-    treeStump: './library/props/Tree_Stump/tree_stump.glb',
-    fallenLog: './library/props/Grassland_African_Tree_Log_Wood_Medium_03/grassland_african_tree_log_wood_medium_03_wkfpfaz_low.glb',
-    fallenBranch: './library/props/Old_Tree_Branch/old_tree_branch_wdyheh3bw_mid.glb',
-    flowersWeb3: './library/props/Low_poly_trees__flowers_and_grass/low_poly_trees_flowers_and_grass_web_3.glb',
-    plantWeb1: './library/props/Low_poly_trees__flowers_and_grass/low_poly_trees_flowers_and_grass_web_1.glb',
-    plantWeb2: './library/props/Low_poly_trees__flowers_and_grass/low_poly_trees_flowers_and_grass_web_2.glb',
-    bushWeb4: './library/props/Low_poly_trees__flowers_and_grass/low_poly_trees_flowers_and_grass_web_4.glb',
-    bushWeb5: './library/props/Low_poly_trees__flowers_and_grass/low_poly_trees_flowers_and_grass_web_5.glb',
-    grass1: './library/props/Realistic_Grass_Pack_For_Games_Free/realistic_grass_pack_for_games_free_1.glb',
-    grass5: './library/props/Realistic_Grass_Pack_For_Games_Free/realistic_grass_pack_for_games_free_5.glb',
-    grass7: './library/props/Realistic_Grass_Pack_For_Games_Free/realistic_grass_pack_for_games_free_7.glb'
+  const lpCenterGroundY = getTerrainHeight(LAUNCHPAD_POS.x, LAUNCHPAD_POS.z);
+  const lpDeckTopY = lpCenterGroundY + 0.14;
+  const lpPartsConcrete = [];
+  const lpPartsIron = [];
+  pushTransformed(lpPartsConcrete, new THREE.CylinderGeometry(6.4, 7.1, 0.24, 16), LAUNCHPAD_POS.x, lpCenterGroundY + 0.02, LAUNCHPAD_POS.z);
+  pushTransformed(lpPartsIron, new THREE.CylinderGeometry(6.55, 6.7, 0.09, 16), LAUNCHPAD_POS.x, lpCenterGroundY + 0.09, LAUNCHPAD_POS.z);
+  addMerged(lpPartsConcrete, concreteMat, false, true);
+  addMerged(lpPartsIron, darkIronMat, false, true);
+
+  const teleporterPadRingMat = new THREE.MeshBasicMaterial({
+    color: 0x38bdf8,
+    transparent: true,
+    opacity: 0.72,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+    depthWrite: false
+  });
+  const teleporterPadRing = new THREE.Mesh(new THREE.RingGeometry(2.35, 2.58, 48), teleporterPadRingMat);
+  teleporterPadRing.rotation.x = -Math.PI / 2;
+  teleporterPadRing.position.set(LAUNCHPAD_POS.x, lpDeckTopY + 0.04, LAUNCHPAD_POS.z);
+  scene.add(teleporterPadRing);
+
+  const teleporterBeamUniforms = {
+    uTime: { value: 0 },
+    uBoost: { value: 0.25 },
+    uColorA: { value: new THREE.Color(0x38bdf8) },
+    uColorB: { value: new THREE.Color(0xf472b6) }
   };
+  const teleporterBeamMat = new THREE.ShaderMaterial({
+    uniforms: teleporterBeamUniforms,
+    vertexShader: `
+      varying vec2 vUv;
+      varying vec3 vNormalW;
+      varying vec3 vViewDirW;
+      void main() {
+        vUv = uv;
+        vec4 wp = modelMatrix * vec4(position, 1.0);
+        vNormalW = normalize(mat3(modelMatrix) * normal);
+        vViewDirW = normalize(cameraPosition - wp.xyz);
+        gl_Position = projectionMatrix * viewMatrix * wp;
+      }
+    `,
+    fragmentShader: `
+      uniform float uTime;
+      uniform float uBoost;
+      uniform vec3 uColorA;
+      uniform vec3 uColorB;
+      varying vec2 vUv;
+      varying vec3 vNormalW;
+      varying vec3 vViewDirW;
+      void main() {
+        float edge = pow(abs(dot(normalize(vNormalW), normalize(vViewDirW))), 1.35);
+        float vFade = smoothstep(0.0, 0.12, vUv.y) * (1.0 - smoothstep(0.45, 1.0, vUv.y));
+        float streaks = 0.55 + 0.45 * sin(vUv.x * 37.699 + uTime * 3.2 - vUv.y * 12.0);
+        float rise = 0.5 + 0.5 * sin(vUv.y * 22.0 - uTime * 8.5);
+        vec3 col = mix(uColorA, uColorB, clamp(uBoost * 0.55 + rise * 0.28, 0.0, 1.0));
+        float alpha = edge * vFade * streaks * (0.14 + uBoost * 0.52);
+        gl_FragColor = vec4(col, alpha);
+      }
+    `,
+    transparent: true,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+    depthWrite: false
+  });
+  const teleporterBeamMesh = new THREE.Mesh(
+    new THREE.CylinderGeometry(2.15, 2.35, 13.5, 32, 1, true),
+    teleporterBeamMat
+  );
+  teleporterBeamMesh.position.set(LAUNCHPAD_POS.x, lpDeckTopY + 6.75, LAUNCHPAD_POS.z);
+  teleporterBeamMesh.frustumCulled = false;
+  scene.add(teleporterBeamMesh);
+
+  let teleporterBeamBoostTarget = 0.22;
+  const teleporter = {
+    padCenter: new THREE.Vector3(LAUNCHPAD_POS.x, lpDeckTopY, LAUNCHPAD_POS.z),
+    padTopY: lpDeckTopY + 0.28,
+    batteryPos: new THREE.Vector3(LAUNCHPAD_POS.x - 4.4, lpCenterGroundY, LAUNCHPAD_POS.z + 3.8),
+    triggerRadius: 4.4,
+    forwardYaw: Math.atan2(-LAUNCHPAD_POS.x, -LAUNCHPAD_POS.z),
+    ready: false,
+    setBeamBoost(v) {
+      teleporterBeamBoostTarget = Math.max(0.15, Number(v) || 0.15);
+    }
+  };
+
+  // =========================================================
+  // 8. 2-STAGE PROGRESSIVE ASSET STREAMING, GROUND PBR SPLATTING & LODs
+  // =========================================================
+  const CORE_PROPS = {
+    teleporter: './library/props/Sci_Fi_Mobile_Teleporter/sci_fi_mobile_teleporter.glb',
+    radar: './library/props/Sci/sci_fi_compact_radar.glb'
+  };
+
+  const STREAM_QUEUE_DEFS = [
+    // 1. Ground PBR Textures first (highest visual impact, meshes immediately disposed after extraction!)
+    { key: 'groundPine', url: './library/ground_textures/Forest_ground_soil_pine/forest_ground_soil_pine_free.glb', anchorX: LAUNCHPAD_POS.x, anchorZ: LAUNCHPAD_POS.z, priorityBoost: -155 },
+    { key: 'groundMossConcrete', url: './library/ground_textures/Printed_concrete_floor_with_moss/printed_concrete_floor_with_moss_scan.glb', anchorX: LAUNCHPAD_POS.x, anchorZ: LAUNCHPAD_POS.z, priorityBoost: -150 },
+    { key: 'groundRock', url: './library/ground_textures/Forest_European_Broadleaf_Ground_Rock_M_04/forest_european_broadleaf_ground_rock_m_04_xlnjfgys_mid.glb', anchorX: 0, anchorZ: 0, priorityBoost: -145 },
+    { key: 'groundMud', url: './library/ground_textures/Ground_Material/ground_material.glb', anchorX: 0, anchorZ: -28, priorityBoost: -140 },
+    { key: 'groundTundra', url: './library/ground_textures/Gigantic_Tundra_Terrain/gigantic_tundra_terrain_viyjcbq_mid.glb', anchorX: -30, anchorZ: 30, priorityBoost: -135 },
+
+    // 2. Lush Ground Vegetation Mix, Clovers & Realistic Grass early so floor comes alive right away
+    { key: 'grassVegMix', url: './library/props/Grass_Vegitation_Mix/grass_vegitation_mix.glb', anchorX: LAUNCHPAD_POS.x, anchorZ: LAUNCHPAD_POS.z, group: 'grass', priorityBoost: -120 },
+    { key: 'clovers', url: './library/props/Clovers/clovers_plants_foliage.glb', anchorX: LAUNCHPAD_POS.x, anchorZ: LAUNCHPAD_POS.z, group: 'grass', priorityBoost: -116 },
+    { key: 'grass1', url: './library/props/Realistic_Grass_Pack_For_Games_Free/realistic_grass_pack_for_games_free_1.glb', anchorX: LAUNCHPAD_POS.x, anchorZ: LAUNCHPAD_POS.z, group: 'grass', priorityBoost: -114 },
+    { key: 'grass5', url: './library/props/Realistic_Grass_Pack_For_Games_Free/realistic_grass_pack_for_games_free_5.glb', anchorX: LAUNCHPAD_POS.x, anchorZ: LAUNCHPAD_POS.z, group: 'grass', priorityBoost: -112 },
+    { key: 'grass7', url: './library/props/Realistic_Grass_Pack_For_Games_Free/realistic_grass_pack_for_games_free_7.glb', anchorX: LAUNCHPAD_POS.x, anchorZ: LAUNCHPAD_POS.z, group: 'grass', priorityBoost: -110 },
+
+    // 3. Core Tactical Props & Landmarks
+    { key: 'japaneseLantern', url: './library/props/Japanese_Stone_Lantern/japanese_stone_lantern_vkubdbv_mid.glb', anchorX: 20, anchorZ: 12, priorityBoost: -95 },
+    { key: 'industrialSheet', url: './library/props/Industrial_Construction_Sheet_Cement_Worn_02/industrial_construction_sheet_cement_worn_02_xgukdhf_mid.glb', anchorX: 16, anchorZ: 10, priorityBoost: -92 },
+    { key: 'industrialCol', url: './library/props/Industrial_Miscellaneous_Support_Column_Concrete_Weathered_03/industrial_miscellaneous_support_column_concrete_weathered_03_xeunajfs_mid.glb', anchorX: 16, anchorZ: 10, priorityBoost: -90 },
+    { key: 'temple', url: './library/props/Stylized_Low_Poly_Ancient_Temple___Game_Ready_with_LODs/temple.glb', anchorX: 49, anchorZ: -4.5, priorityBoost: -82 },
+    { key: 'buddha', url: './library/props/STATUE_OF_BUDDHA/theappxr_Statua_Budda_NODRACO_standard.glb', anchorX: 35.5, anchorZ: 9.5, priorityBoost: -80 },
+    { key: 'bossArena', url: './library/props/Boss_Fight_Arena_PVP_Arena/boss_fight_arenapvp_arena.glb', anchorX: 0, anchorZ: -36, priorityBoost: -72 },
+    { key: 'undeadHouse', url: './library/props/RTS_Undead_House_Lv2/rts_undead_house_lv2_proto_series.glb', anchorX: -41.5, anchorZ: -15.5, priorityBoost: -68 },
+    { key: 'stoneFireplace', url: './library/props/Stone_fireplace/stone_fireplace.glb', anchorX: burnX, anchorZ: burnZ, priorityBoost: -64 },
+    { key: 'spaceship', url: './library/props/Low/low_poly_sci_fi_spaceship.glb', anchorX: -24, anchorZ: 33, priorityBoost: -60 },
+
+    // 4. High-Detail Trees (Japanese Maple, English Oak Set, Pine + Fantasy/Scan/Poplar)
+    { key: 'treeMaple', url: './library/props/Trees__4/japanese_maple_tree.glb', anchorX: 0, anchorZ: 0, group: 'trees', priorityBoost: -52 },
+    { key: 'treeOakSet', url: './library/props/3_English_Oak/3_english_oak_set_quercus_robur_updated.glb', anchorX: 0, anchorZ: 0, group: 'trees', priorityBoost: -50 },
+    { key: 'treePine', url: './library/props/Tree/pine_tree.glb', anchorX: 0, anchorZ: 0, group: 'trees', priorityBoost: -48 },
+    { key: 'treeFan1', url: './library/props/FantasyAssets/fantasyassets_vol3_trees_and_bushes_1.glb', anchorX: 0, anchorZ: 0, group: 'trees', priorityBoost: -46 },
+    { key: 'treeFan2', url: './library/props/FantasyAssets/fantasyassets_vol3_trees_and_bushes_2.glb', anchorX: 0, anchorZ: 0, group: 'trees', priorityBoost: -45 },
+    { key: 'treeFan3', url: './library/props/FantasyAssets/fantasyassets_vol3_trees_and_bushes_3.glb', anchorX: 0, anchorZ: 0, group: 'trees', priorityBoost: -44 },
+    { key: 'treePineScan', url: './library/props/Lowpoly_Scan_Trees_Pack_Part_2__Pine_w__Graffiti/lowpoly_scan_trees_pack_part_2_pine_w_graffiti.glb', anchorX: 0, anchorZ: 0, group: 'trees', priorityBoost: -43 },
+    { key: 'treesWeb6', url: './library/props/Low_poly_trees__flowers_and_grass/low_poly_trees_flowers_and_grass_web_6.glb', anchorX: 0, anchorZ: 0, group: 'trees', priorityBoost: -42 },
+    { key: 'treeFree1', url: './library/props/Low_Poly_Trees_Free/low_poly_trees_free_1.glb', anchorX: 0, anchorZ: 0, group: 'trees', priorityBoost: -41 },
+    { key: 'treeFree2', url: './library/props/Low_Poly_Trees_Free/low_poly_trees_free_2.glb', anchorX: 0, anchorZ: 0, group: 'trees', priorityBoost: -41 },
+    { key: 'treeFree3', url: './library/props/Low_Poly_Trees_Free/low_poly_trees_free_3.glb', anchorX: 0, anchorZ: 0, group: 'trees', priorityBoost: -41 },
+    { key: 'treePoplar', url: './library/props/Fall_Grijze_Populier_Tree_2K/fall_grijze_populier_tree_2k.glb', anchorX: 0, anchorZ: 0, group: 'trees', priorityBoost: -40 },
+
+    // 5. Bushes, Logs & Wildflowers
+    { key: 'bushFan5', url: './library/props/FantasyAssets/fantasyassets_vol3_trees_and_bushes_5.glb', anchorX: 0, anchorZ: 0, group: 'bushes', priorityBoost: 0 },
+    { key: 'bushFan6', url: './library/props/FantasyAssets/fantasyassets_vol3_trees_and_bushes_6.glb', anchorX: 0, anchorZ: 0, group: 'bushes', priorityBoost: 0 },
+    { key: 'bushWeb4', url: './library/props/Low_poly_trees__flowers_and_grass/low_poly_trees_flowers_and_grass_web_4.glb', anchorX: 0, anchorZ: 0, group: 'bushes', priorityBoost: 0 },
+    { key: 'bushWeb5', url: './library/props/Low_poly_trees__flowers_and_grass/low_poly_trees_flowers_and_grass_web_5.glb', anchorX: 0, anchorZ: 0, group: 'bushes', priorityBoost: 0 },
+
+    { key: 'fallenLog', url: './library/props/Grassland_African_Tree_Log_Wood_Medium_03/grassland_african_tree_log_wood_medium_03_wkfpfaz_low.glb', anchorX: 0, anchorZ: 0, group: 'logs', priorityBoost: 4 },
+    { key: 'fallenBranch', url: './library/props/Old_Tree_Branch/old_tree_branch_wdyheh3bw_mid.glb', anchorX: 0, anchorZ: 0, group: 'logs', priorityBoost: 4 },
+    { key: 'treeStump', url: './library/props/Tree_Stump/tree_stump.glb', anchorX: 0, anchorZ: 0, group: 'logs', priorityBoost: 4 },
+
+    { key: 'flowersWeb3', url: './library/props/Low_poly_trees__flowers_and_grass/low_poly_trees_flowers_and_grass_web_3.glb', anchorX: 0, anchorZ: 0, group: 'flowers', priorityBoost: 8 },
+    { key: 'plantWeb1', url: './library/props/Low_poly_trees__flowers_and_grass/low_poly_trees_flowers_and_grass_web_1.glb', anchorX: 0, anchorZ: 0, group: 'flowers', priorityBoost: 8 },
+    { key: 'plantWeb2', url: './library/props/Low_poly_trees__flowers_and_grass/low_poly_trees_flowers_and_grass_web_2.glb', anchorX: 0, anchorZ: 0, group: 'flowers', priorityBoost: 8 }
+  ];
+
+  const zoneChunks = [];
+  const activeLODs = [];
+  const registerZoneChunk = (id, x, z, enterR, exitR, group) => {
+    zoneChunks.push({ id, x, z, enterR, exitR, group });
+    return group;
+  };
+  const foliageQuadrants = [
+    registerZoneChunk('fol_nw', -34, -34, 78, 92, new THREE.Group()),
+    registerZoneChunk('fol_ne', 34, -34, 78, 92, new THREE.Group()),
+    registerZoneChunk('fol_sw', -34, 34, 78, 92, new THREE.Group()),
+    registerZoneChunk('fol_se', 34, 34, 78, 92, new THREE.Group())
+  ];
+  for (const qg of foliageQuadrants) scene.add(qg);
+
+  const zoneTempleGroup = registerZoneChunk('temple', 45, 0, 74, 88, new THREE.Group());
+  const zoneWorkshopGroup = registerZoneChunk('workshop', -41, 0, 74, 88, new THREE.Group());
+  const zoneRuinsGroup = registerZoneChunk('ruins', 0, -36, 74, 88, new THREE.Group());
+  const zoneCrashGroup = registerZoneChunk('crash', -24, 33, 68, 82, new THREE.Group());
+  scene.add(zoneTempleGroup, zoneWorkshopGroup, zoneRuinsGroup, zoneCrashGroup);
 
   const libMaxAniso = Math.min(renderer.capabilities.getMaxAnisotropy(), 4);
 
@@ -1055,6 +1404,52 @@ export function buildHighQualityWorld(scene, renderer, isSoftwareGl) {
     texObj._cappedDim = maxDim;
   }
 
+  function extractGroundPBRMaps(gltf, texMaxDim = 512) {
+    let mapTex = null;
+    let normalTex = null;
+    const geos = new Set();
+    const mats = new Set();
+    const extraTex = new Set();
+
+    gltf.scene.traverse((ch) => {
+      if (!ch.isMesh) return;
+      if (ch.geometry) geos.add(ch.geometry);
+      const mList = Array.isArray(ch.material) ? ch.material : [ch.material];
+      for (const m of mList) {
+        if (!m) continue;
+        mats.add(m);
+        if (!mapTex && m.map) mapTex = m.map;
+        else if (m.map && m.map !== mapTex) extraTex.add(m.map);
+        if (!normalTex && m.normalMap) normalTex = m.normalMap;
+        else if (m.normalMap && m.normalMap !== normalTex) extraTex.add(m.normalMap);
+        if (m.roughnessMap) extraTex.add(m.roughnessMap);
+        if (m.metalnessMap) extraTex.add(m.metalnessMap);
+        if (m.aoMap) extraTex.add(m.aoMap);
+        if (m.emissiveMap) extraTex.add(m.emissiveMap);
+      }
+    });
+
+    if (mapTex) {
+      capTextureResolution(mapTex, texMaxDim);
+      mapTex.wrapS = THREE.RepeatWrapping;
+      mapTex.wrapT = THREE.RepeatWrapping;
+      mapTex.colorSpace = THREE.SRGBColorSpace;
+      mapTex.anisotropy = libMaxAniso;
+      mapTex.needsUpdate = true;
+    }
+    if (normalTex) {
+      capTextureResolution(normalTex, texMaxDim);
+      normalTex.wrapS = THREE.RepeatWrapping;
+      normalTex.wrapT = THREE.RepeatWrapping;
+      normalTex.needsUpdate = true;
+    }
+
+    geos.forEach((g) => g.dispose());
+    mats.forEach((m) => m.dispose());
+    extraTex.forEach((t) => t.dispose());
+    return { map: mapTex, normalMap: normalTex };
+  }
+
   function sanitizeMaterial(origMat, opts = {}) {
     const nameHint = (origMat.name || '').toLowerCase();
     const isAlphaBotanical =
@@ -1065,7 +1460,6 @@ export function buildHighQualityWorld(scene, renderer, isSoftwareGl) {
 
     const maxTexDim = opts.maxTexDim || (isAlphaBotanical ? 256 : 512);
 
-    // Use ultra-fast Lambert shader for foliage, grass, flowers, and lightweight canopies (3-4x less fragment ALU!)
     let mat;
     if (opts.useLambert || (isAlphaBotanical && !opts.keepOpaque)) {
       mat = new THREE.MeshLambertMaterial({
@@ -1080,7 +1474,9 @@ export function buildHighQualityWorld(scene, renderer, isSoftwareGl) {
       }
       if (!opts.keepOpaque) {
         mat.transparent = false;
-        mat.alphaTest = opts.alphaTest !== undefined ? opts.alphaTest : 0.45;
+        mat.alphaTest = opts.alphaTest !== undefined
+          ? opts.alphaTest
+          : (typeof origMat.alphaTest === 'number' && origMat.alphaTest > 0 ? Math.max(0.26, origMat.alphaTest) : 0.42);
         mat.depthWrite = true;
         mat.side = THREE.DoubleSide;
       }
@@ -1091,7 +1487,10 @@ export function buildHighQualityWorld(scene, renderer, isSoftwareGl) {
         mat.map.colorSpace = THREE.SRGBColorSpace;
         mat.map.anisotropy = libMaxAniso;
       }
-      if (mat.emissiveMap) mat.emissiveMap.colorSpace = THREE.SRGBColorSpace;
+      if (mat.emissiveMap) {
+        capTextureResolution(mat.emissiveMap, maxTexDim);
+        mat.emissiveMap.colorSpace = THREE.SRGBColorSpace;
+      }
       if (opts.stripDetailMaps) {
         mat.normalMap = null;
         mat.roughnessMap = null;
@@ -1159,7 +1558,6 @@ export function buildHighQualityWorld(scene, renderer, isSoftwareGl) {
     return mat;
   }
 
-  // Extract static meshes from a GLTF root (or filtered subset of nodes), normalize XZ center & ground minY = 0
   function extractNormalizedAsset(rootObj, opts = {}) {
     rootObj.updateMatrixWorld(true);
     const meshes = [];
@@ -1193,7 +1591,6 @@ export function buildHighQualityWorld(scene, renderer, isSoftwareGl) {
       scale = opts.targetLength / Math.max(0.001, Math.max(size.x, size.z));
     }
 
-    // Group by source material so multi-instance calls stay compact while preserving multi-material meshes
     const matCache = new Map();
     const parts = [];
     for (const entry of rawEntries) {
@@ -1224,11 +1621,9 @@ export function buildHighQualityWorld(scene, renderer, isSoftwareGl) {
     const { parts } = asset;
     const mat4 = new THREE.Matrix4();
 
-    // 2x2 Spatial Quadrant Chunking lets Three.js frustum-cull 50-75% of forest/grass automatically!
-    const buckets = (opts.chunked && transforms.length >= 16)
-      ? [[], [], [], []]
-      : [transforms];
-    if (buckets.length === 4) {
+    const useQuadChunks = opts.chunked && transforms.length >= 8;
+    const buckets = useQuadChunks ? [[], [], [], []] : [transforms];
+    if (useQuadChunks) {
       for (let i = 0; i < transforms.length; i++) {
         const t = transforms[i];
         const qIdx = (t.pos.x >= 0 ? 1 : 0) + (t.pos.z >= 0 ? 2 : 0);
@@ -1237,8 +1632,10 @@ export function buildHighQualityWorld(scene, renderer, isSoftwareGl) {
     }
 
     const rOrder = opts.renderOrder !== undefined ? opts.renderOrder : 0;
-    for (const bucket of buckets) {
+    for (let bIdx = 0; bIdx < buckets.length; bIdx++) {
+      const bucket = buckets[bIdx];
       if (!bucket.length) continue;
+      const targetParent = opts.parent || (useQuadChunks ? foliageQuadrants[bIdx] : scene);
       for (const part of parts) {
         const inst = new THREE.InstancedMesh(part.geo, part.mat, bucket.length);
         inst.castShadow = !!opts.castShadow && !isSoftwareGl;
@@ -1255,14 +1652,13 @@ export function buildHighQualityWorld(scene, renderer, isSoftwareGl) {
         inst.computeBoundingSphere();
         inst.matrixAutoUpdate = false;
         inst.updateMatrix();
-        scene.add(inst);
+        targetParent.add(inst);
         if (opts.collider) worldColliders.push(inst);
       }
     }
   }
 
-  function spawnSingleAsset(asset, x, y, z, rotY = 0, scaleMul = 1.0, opts = {}) {
-    if (!asset) return null;
+  function buildAssetGroup(asset, opts = {}) {
     const grp = new THREE.Group();
     for (const part of asset.parts) {
       const m = new THREE.Mesh(part.geo, part.mat);
@@ -1270,68 +1666,168 @@ export function buildHighQualityWorld(scene, renderer, isSoftwareGl) {
       m.receiveShadow = opts.receiveShadow !== undefined ? opts.receiveShadow : true;
       grp.add(m);
     }
+    return grp;
+  }
+
+  function spawnSingleAsset(asset, x, y, z, rotY = 0, scaleMul = 1.0, opts = {}) {
+    if (!asset) return null;
+    const grp = buildAssetGroup(asset, opts);
     grp.position.set(x, y, z);
     grp.rotation.set(opts.rotX || 0, rotY, opts.rotZ || 0);
     grp.scale.setScalar(scaleMul);
     grp.matrixAutoUpdate = false;
     grp.updateMatrix();
-    scene.add(grp);
+    (opts.parent || scene).add(grp);
     if (opts.collider !== false) worldColliders.push(grp);
     return grp;
   }
 
-  async function loadLibraryAssets(gltfLoader, onProgress) {
-    const entries = Object.entries(PROPS_LIB);
-    const loaded = {};
-    const prog = new Array(entries.length).fill(0);
+  function createAssetLOD(hiObject, proxyGeo, proxyMat, midDist = 28, cullDist = 72) {
+    const lod = new THREE.LOD();
+    lod.addLevel(hiObject, 0);
+    if (proxyGeo && proxyMat) {
+      const proxyMesh = new THREE.Mesh(proxyGeo, proxyMat);
+      proxyMesh.receiveShadow = true;
+      lod.addLevel(proxyMesh, midDist);
+    }
+    lod.addLevel(new THREE.Group(), cullDist);
+    activeLODs.push(lod);
+    return lod;
+  }
 
-    const emitProgress = () => {
-      if (!onProgress) return;
-      const sum = prog.reduce((a, b) => a + b, 0);
-      onProgress(sum / entries.length);
-    };
+  const makeTransform = (x, y, z, rx, ry, rz, sx, sy, sz, color = null) => ({
+    pos: new THREE.Vector3(x, y, z),
+    quat: new THREE.Quaternion().setFromEuler(new THREE.Euler(rx, ry, rz)),
+    scale: new THREE.Vector3(sx, sy, sz),
+    color
+  });
 
-    await Promise.all(
-      entries.map(([key, url], idx) =>
-        new Promise((resolve) => {
-          gltfLoader.load(
-            url,
-            (gltf) => {
-              loaded[key] = gltf;
-              prog[idx] = 1;
-              emitProgress();
-              resolve();
-            },
-            (xhr) => {
-              if (xhr && xhr.lengthComputable && xhr.total > 0) {
-                prog[idx] = Math.min(0.98, xhr.loaded / xhr.total);
-                emitProgress();
-              }
-            },
-            (err) => {
-              console.warn(`Skipped optional prop ${key}:`, err?.message || err);
-              prog[idx] = 1;
-              emitProgress();
-              resolve();
-            }
-          );
-        })
-      )
-    );
+  // Shared helpers for Stage 2 Streaming Queue
+  let streamStarted = false;
+  let storedGltfLoader = null;
+  const loadedStreamed = {};
+  const pendingBuildQueue = [];
+  const foliageGroupsDone = { trees: false, bushes: false, logs: false, flowers: false, grass: false };
 
-    const makeTransform = (x, y, z, rx, ry, rz, sx, sy, sz, color = null) => ({
-      pos: new THREE.Vector3(x, y, z),
-      quat: new THREE.Quaternion().setFromEuler(new THREE.Euler(rx, ry, rz)),
-      scale: new THREE.Vector3(sx, sy, sz),
-      color
-    });
+  function buildStreamedAssetNow(item) {
+    const { key, gltf } = item;
+    if (!gltf) return;
 
-    // ---------------------------------------------------------
-    // A. HERO BUILDINGS & STATUES (Temple, Buddha, Undead House, Spaceship)
-    // ---------------------------------------------------------
-    // 1. Ancient Temple (LOD0 'Templa' only) on East Terrace
-    if (loaded.temple) {
-      const templeAsset = extractNormalizedAsset(loaded.temple.scene, {
+    // 1. Ground PBR Texture Extraction (1024px) + Immediate High-Poly Scan Mesh Disposal
+    if (key === 'groundPine') {
+      const maps = extractGroundPBRMaps(gltf, 1024);
+      if (maps.map) {
+        splatUniforms.uTexPine.value = maps.map;
+        splatUniforms.uUseExtracted.value = 1.0;
+      }
+      if (maps.normalMap) splatUniforms.uNormPine.value = maps.normalMap;
+      return;
+    }
+    if (key === 'groundRock') {
+      const maps = extractGroundPBRMaps(gltf, 1024);
+      if (maps.map) splatUniforms.uTexRock.value = maps.map;
+      if (maps.normalMap) splatUniforms.uNormRock.value = maps.normalMap;
+      return;
+    }
+    if (key === 'groundTundra') {
+      const maps = extractGroundPBRMaps(gltf, 1024);
+      if (maps.map) splatUniforms.uTexTundra.value = maps.map;
+      return;
+    }
+    if (key === 'groundMud') {
+      const maps = extractGroundPBRMaps(gltf, 1024);
+      if (maps.map) splatUniforms.uTexMud.value = maps.map;
+      return;
+    }
+    if (key === 'groundMossConcrete') {
+      const maps = extractGroundPBRMaps(gltf, 1024);
+      if (maps.map) splatUniforms.uTexMossConcrete.value = maps.map;
+      if (maps.normalMap) splatUniforms.uNormMossConcrete.value = maps.normalMap;
+      return;
+    }
+
+    // 2. Japanese Stone Lanterns (Instanced along Shrine / Sanctuary / Launchpad Paths)
+    if (key === 'japaneseLantern') {
+      const lanternAsset = extractNormalizedAsset(gltf.scene, {
+        targetHeight: 2.35,
+        keepOpaque: true,
+        minRoughness: 0.78,
+        maxTexDim: 512
+      });
+      if (lanternAsset) {
+        const transforms = [];
+        for (let i = 0; i < lanternCoords.length; i++) {
+          const [lx, lz] = lanternCoords[i];
+          const ly = getTerrainHeight(lx, lz);
+          transforms.push(makeTransform(lx, ly - 0.02, lz, 0, i * 0.9, 0, 1, 1, 1));
+        }
+        spawnInstancedAsset(lanternAsset, transforms, { collider: false });
+      }
+      return;
+    }
+
+    // 3. Industrial Concrete Barrier Sheets & Weathered Support Columns
+    if (key === 'industrialSheet') {
+      const sheetAsset = extractNormalizedAsset(gltf.scene, {
+        targetLength: 3.45,
+        keepOpaque: true,
+        minRoughness: 0.85,
+        maxTexDim: 512
+      });
+      if (sheetAsset) {
+        const transforms = barrierSpots.map(([bx, bz, ry]) =>
+          makeTransform(bx, getTerrainHeight(bx, bz) - 0.03, bz, 0, ry, 0, 1, 1, 1)
+        );
+        spawnInstancedAsset(sheetAsset, transforms, { collider: false });
+      }
+      return;
+    }
+    if (key === 'industrialCol') {
+      const colAsset = extractNormalizedAsset(gltf.scene, {
+        targetHeight: 2.65,
+        keepOpaque: true,
+        minRoughness: 0.88,
+        maxTexDim: 512
+      });
+      if (colAsset) {
+        const colSpots = [
+          [-26.5, 11.2, 0.2], [-26.5, -11.2, -0.4],
+          [26.2, 34.2, 0.7], [38.5, 29.2, 1.1]
+        ];
+        const transforms = [];
+        for (const [cx, cz, ry] of colSpots) {
+          const cy = getTerrainHeight(cx, cz);
+          transforms.push(makeTransform(cx, cy - 0.04, cz, 0, ry, 0, 1, 1, 1));
+          addCircleObstacle(cx, cz, 0.48);
+        }
+        spawnInstancedAsset(colAsset, transforms, { collider: false });
+      }
+      return;
+    }
+
+    // 4. Heavy Stone Fireplace outside Workshop (LOD0 250k -> LOD1 Stone Ring -> LOD2 Culled)
+    if (key === 'stoneFireplace') {
+      const fpAsset = extractNormalizedAsset(gltf.scene, {
+        targetHeight: 1.55,
+        keepOpaque: true,
+        minRoughness: 0.86,
+        maxTexDim: 512
+      });
+      if (fpAsset) {
+        const hi = buildAssetGroup(fpAsset, { castShadow: false, receiveShadow: true });
+        const proxyGeo = new THREE.CylinderGeometry(0.75, 0.88, 0.72, 10);
+        proxyGeo.translate(0, 0.36, 0);
+        const fpLOD = createAssetLOD(hi, proxyGeo, templeStoneMat, 26, 66);
+        fpLOD.position.set(burnX, burnGroundY - 0.02, burnZ);
+        fpLOD.rotation.y = 0.45;
+        zoneWorkshopGroup.add(fpLOD);
+      }
+      return;
+    }
+
+    // 5. Ancient Temple (LOD0 'Templa' -> LOD1 Block Proxy -> LOD2 Culled)
+    if (key === 'temple') {
+      const templeAsset = extractNormalizedAsset(gltf.scene, {
         filter: (ch) => ch.name === 'Templa' || (ch.parent && ch.parent.name === 'Templa'),
         targetHeight: 9.8,
         keepOpaque: true,
@@ -1341,17 +1837,31 @@ export function buildHighQualityWorld(scene, renderer, isSoftwareGl) {
       if (templeAsset) {
         const tx = 49.0;
         const tz = -4.5;
-        spawnSingleAsset(templeAsset, tx, tpBaseY + 0.02, tz, -Math.PI * 0.5, 1.0, { castShadow: true });
         const bw = Math.max(templeAsset.size.x, 5.5);
         const bd = Math.max(templeAsset.size.z, 5.5);
+        const hi = buildAssetGroup(templeAsset, { castShadow: true, receiveShadow: true });
+        const proxyGeo = new THREE.BoxGeometry(bw * 0.85, templeAsset.size.y * 0.78, bd * 0.85);
+        proxyGeo.translate(0, templeAsset.size.y * 0.39, 0);
+        const templeLOD = createAssetLOD(hi, proxyGeo, templeStoneMat, 48, 95);
+        templeLOD.position.set(tx, tpBaseY + 0.02, tz);
+        templeLOD.rotation.y = -Math.PI * 0.5;
+        zoneTempleGroup.add(templeLOD);
+        worldColliders.push(templeLOD);
         addBoxObstacle(tx, tz, bw * 0.88, bd * 0.88);
-        addProxyBox(tx, tpBaseY + templeAsset.size.y * 0.5, tz, bw * 0.88, templeAsset.size.y, bd * 0.88);
+        const colBox = new THREE.Mesh(
+          new THREE.BoxGeometry(bw * 0.88, templeAsset.size.y, bd * 0.88),
+          new THREE.MeshBasicMaterial()
+        );
+        colBox.position.set(tx, tpBaseY + templeAsset.size.y * 0.5, tz);
+        colBox.updateMatrixWorld(true);
+        bulletColliders.push(colBox);
       }
+      return;
     }
 
-    // 2. Sacred Buddha Statues (East Terrace Sanctuary + North Ancient Ruin Circle) — Completely Open & Unobstructed!
-    if (loaded.buddha) {
-      const buddhaAsset = extractNormalizedAsset(loaded.buddha.scene, {
+    // 6. Sacred Buddha Statues (East Terrace Sanctuary + North Ancient Ruin Circle)
+    if (key === 'buddha') {
+      const buddhaAsset = extractNormalizedAsset(gltf.scene, {
         targetHeight: 4.5,
         keepOpaque: true,
         minRoughness: 0.62,
@@ -1359,19 +1869,24 @@ export function buildHighQualityWorld(scene, renderer, isSoftwareGl) {
         maxTexDim: 1024
       });
       if (buddhaAsset) {
-        // East Terrace Buddha atop carved lotus plinth (y = tpBaseY + 1.36) — clear open daylight silhouette
-        spawnSingleAsset(buddhaAsset, buddhaTerraceX, tpBaseY + 1.36, buddhaTerraceZ, -Math.PI * 0.62, 1.0, { castShadow: false });
-        addProxyCyl(buddhaTerraceX, tpBaseY + 3.2, buddhaTerraceZ, 1.65, 4.2);
+        spawnSingleAsset(buddhaAsset, buddhaTerraceX, tpBaseY + 1.36, buddhaTerraceZ, -Math.PI * 0.62, 1.0, { castShadow: false, parent: zoneTempleGroup });
+        const bProxy1 = new THREE.Mesh(new THREE.CylinderGeometry(1.5, 1.65, 4.2, 8), new THREE.MeshBasicMaterial());
+        bProxy1.position.set(buddhaTerraceX, tpBaseY + 3.2, buddhaTerraceZ);
+        bProxy1.updateMatrixWorld(true);
+        bulletColliders.push(bProxy1);
 
-        // North Sanctuary Guardian Buddha atop north lotus plinth
-        spawnSingleAsset(buddhaAsset, northBuddhaX, northBuddhaGroundY + 1.02, northBuddhaZ, 0, 0.84, { castShadow: false });
-        addProxyCyl(northBuddhaX, northBuddhaGroundY + 2.6, northBuddhaZ, 1.35, 3.6);
+        spawnSingleAsset(buddhaAsset, northBuddhaX, northBuddhaGroundY + 1.02, northBuddhaZ, 0, 0.84, { castShadow: false, parent: zoneRuinsGroup });
+        const bProxy2 = new THREE.Mesh(new THREE.CylinderGeometry(1.25, 1.35, 3.6, 8), new THREE.MeshBasicMaterial());
+        bProxy2.position.set(northBuddhaX, northBuddhaGroundY + 2.6, northBuddhaZ);
+        bProxy2.updateMatrixWorld(true);
+        bulletColliders.push(bProxy2);
       }
+      return;
     }
 
-    // 3. Haunted / Undead Outpost House (SkinnedMesh root -> wrap cleanly in normalized Group)
-    if (loaded.undeadHouse) {
-      const houseScene = loaded.undeadHouse.scene;
+    // 7. Haunted / Undead Outpost House
+    if (key === 'undeadHouse') {
+      const houseScene = gltf.scene;
       houseScene.updateMatrixWorld(true);
       houseScene.traverse((ch) => {
         if (ch.isMesh && ch.material) {
@@ -1393,17 +1908,22 @@ export function buildHighQualityWorld(scene, renderer, isSoftwareGl) {
       const hy = getTerrainHeight(hx, hz);
       houseWrap.position.set(hx, hy - 0.05, hz);
       houseWrap.rotation.y = 0.12;
-      scene.add(houseWrap);
+      zoneWorkshopGroup.add(houseWrap);
       worldColliders.push(houseWrap);
       const colW = hSize.x * s * 0.78;
       const colD = hSize.z * s * 0.76;
       addBoxObstacle(hx, hz, colW, colD, 0.12);
-      addProxyBox(hx, hy + (hSize.y * s) * 0.48, hz, colW, hSize.y * s * 0.92, colD, 0.12);
+      const colBox = new THREE.Mesh(new THREE.BoxGeometry(colW, hSize.y * s * 0.92, colD), new THREE.MeshBasicMaterial());
+      colBox.position.set(hx, hy + (hSize.y * s) * 0.48, hz);
+      colBox.rotation.y = 0.12;
+      colBox.updateMatrixWorld(true);
+      bulletColliders.push(colBox);
+      return;
     }
 
-    // 4. Crashed Sci-Fi Spaceship Landmark (South-West Forest Clearing)
-    if (loaded.spaceship) {
-      const shipAsset = extractNormalizedAsset(loaded.spaceship.scene, {
+    // 8. Crashed Sci-Fi Spaceship
+    if (key === 'spaceship') {
+      const shipAsset = extractNormalizedAsset(gltf.scene, {
         targetLength: 6.4,
         allowMetal: true,
         minRoughness: 0.42,
@@ -1414,105 +1934,177 @@ export function buildHighQualityWorld(scene, renderer, isSoftwareGl) {
         const sx = -24.0;
         const sz = 33.0;
         const sy = getTerrainHeight(sx, sz);
-        spawnSingleAsset(shipAsset, sx, sy - 0.25, sz, 0.65, 1.0, { rotX: 0.18, rotZ: -0.22, castShadow: true });
+        spawnSingleAsset(shipAsset, sx, sy - 0.25, sz, 0.65, 1.0, { rotX: 0.18, rotZ: -0.22, castShadow: true, parent: zoneCrashGroup });
         addBoxObstacle(sx, sz, 4.4, 6.2, 0.65);
-        addProxyBox(sx, sy + 1.3, sz, 4.4, 2.8, 6.2, 0.65);
+        const colBox = new THREE.Mesh(new THREE.BoxGeometry(4.4, 2.8, 6.2), new THREE.MeshBasicMaterial());
+        colBox.position.set(sx, sy + 1.3, sz);
+        colBox.rotation.y = 0.65;
+        colBox.updateMatrixWorld(true);
+        bulletColliders.push(colBox);
       }
+      return;
     }
 
-    // 5. Lightweight Modular Carved Stone Ruins & North Sanctuary Gateway (0 extra textures, ~320 tris!)
-    {
-      const ruinStoneGeos = [];
-      const addRuinArch = (ax, az, ry, span = 4.6, archH = 5.4, broken = false) => {
-        const gy = getTerrainHeight(ax, az);
-        const c = Math.cos(ry);
-        const s = Math.sin(ry);
-        const lx = ax - c * span * 0.5;
-        const lz = az + s * span * 0.5;
-        const rx = ax + c * span * 0.5;
-        const rz = az - s * span * 0.5;
-        const hL = broken ? archH * 0.86 : archH;
-        const hR = broken ? archH * 0.62 : archH;
+    // 9. Modular Boss_Fight_Arena Carved Ruins replacing procedural BoxGeometry arches!
+    if (key === 'bossArena') {
+      const extractPiece = (rx, targetH) =>
+        extractNormalizedAsset(gltf.scene, {
+          filter: (ch) => rx.test(ch.name),
+          targetHeight: targetH,
+          keepOpaque: true,
+          minRoughness: 0.82,
+          maxTexDim: 512
+        });
 
-        for (const [px, pz, ph] of [[lx, lz, hL], [rx, rz, hR]]) {
-          pushTransformed(ruinStoneGeos, new THREE.BoxGeometry(1.15, 0.42, 1.15), px, gy + 0.21, pz, 0, ry, 0);
-          pushTransformed(ruinStoneGeos, new THREE.BoxGeometry(0.76, ph, 0.76), px, gy + 0.42 + ph * 0.5, pz, 0, ry, 0);
-          pushTransformed(ruinStoneGeos, new THREE.BoxGeometry(1.08, 0.34, 1.08), px, gy + 0.42 + ph + 0.16, pz, 0, ry, 0);
-          addCircleObstacle(px, pz, 0.68);
-          addProxyBox(px, gy + ph * 0.5, pz, 0.95, ph + 0.6, 0.95, ry);
-        }
-        if (!broken) {
-          pushTransformed(ruinStoneGeos, new THREE.BoxGeometry(span + 1.4, 0.68, 0.92), ax, gy + archH + 0.86, az, 0, ry, 0);
-          pushTransformed(ruinStoneGeos, new THREE.BoxGeometry(span * 0.66, 0.48, 0.78), ax, gy + archH + 1.42, az, 0, ry, 0);
-        } else {
-          // Broken jagged lintel stub over taller pillar
-          const stubX = lx + c * span * 0.22;
-          const stubZ = lz - s * span * 0.22;
-          pushTransformed(ruinStoneGeos, new THREE.BoxGeometry(span * 0.55, 0.55, 0.84), stubX, gy + hL + 0.78, stubZ, 0, ry, -0.08);
-        }
-      };
+      const middleArch = extractPiece(/MiddleArch/i, 6.0);
+      const brokenArches = [
+        extractPiece(/archbroken1/i, 4.4),
+        extractPiece(/archbroken2/i, 4.4),
+        extractPiece(/archbroken3/i, 4.2),
+        extractPiece(/archbroken4/i, 4.2)
+      ].filter(Boolean);
 
-      // North Sanctuary Entry Archway (open walkway down x=0) + 4 Ancient Ruin Pillar Pairs
-      addRuinArch(0, -27.5, 0, 5.4, 5.6, false);
-      addRuinArch(-8.8, -34.0, 1.15, 3.8, 4.5, true);
-      addRuinArch(8.8, -34.0, -1.15, 3.8, 4.5, true);
-      addRuinArch(-7.5, -44.2, 2.25, 3.6, 4.2, true);
-      addRuinArch(7.5, -44.2, -2.25, 3.6, 4.2, true);
-
-      // Flanking stone guard pillars beside North Buddha
-      for (const px of [-4.2, 4.2]) {
-        const py = getTerrainHeight(px, -40.8);
-        pushTransformed(ruinStoneGeos, new THREE.BoxGeometry(0.95, 0.35, 0.95), px, py + 0.17, -40.8);
-        pushTransformed(ruinStoneGeos, new THREE.CylinderGeometry(0.28, 0.34, 3.8, 8), px, py + 2.2, -40.8);
-        addCircleObstacle(px, -40.8, 0.58);
-        addProxyCyl(px, py + 2.0, -40.8, 0.45, 4.0);
+      if (middleArch) {
+        const gy = getTerrainHeight(0, -27.5);
+        spawnSingleAsset(middleArch, 0, gy - 0.12, -27.5, 0, 1.0, { parent: zoneRuinsGroup, collider: false });
+        for (const sx of [-2.8, 2.8]) addCircleObstacle(sx, -27.5, 0.72);
       }
-
-      // Perimeter Ruins on Terrace Corners (well away from Buddha at (35.5, 9.5)) & Woods
-      addRuinArch(32.5, -16.5, 0.38, 3.8, 4.4, true);
-      addRuinArch(57.0, 14.5, -0.82, 4.0, 4.6, true);
-      addRuinArch(-16.5, 22.0, 0.72, 3.8, 4.2, true);
-      addRuinArch(18.0, 26.0, -0.65, 3.8, 4.3, true);
-
-      addMerged(ruinStoneGeos, templeStoneMat, !isSoftwareGl, true);
+      if (brokenArches.length > 0) {
+        const archSpots = [
+          [-8.8, -34.0, 1.15, zoneRuinsGroup],
+          [8.8, -34.0, -1.15, zoneRuinsGroup],
+          [-7.5, -44.2, 2.25, zoneRuinsGroup],
+          [7.5, -44.2, -2.25, zoneRuinsGroup],
+          [32.5, -16.5, 0.38, zoneTempleGroup],
+          [57.0, 14.5, -0.82, zoneTempleGroup],
+          [-16.5, 22.0, 0.72, scene],
+          [18.0, 26.0, -0.65, scene]
+        ];
+        archSpots.forEach(([ax, az, ry, parentGrp], idx) => {
+          const piece = brokenArches[idx % brokenArches.length];
+          const gy = getTerrainHeight(ax, az);
+          spawnSingleAsset(piece, ax, gy - 0.12, az, ry, 1.0, { parent: parentGrp, collider: false });
+          addCircleObstacle(ax - Math.cos(ry) * 1.6, az + Math.sin(ry) * 1.6, 0.65);
+          addCircleObstacle(ax + Math.cos(ry) * 1.6, az - Math.sin(ry) * 1.6, 0.65);
+        });
+      }
+      // Lightweight bullet collision proxy for Boss_Fight_Arena arches
+      const ruinColMesh = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.68, 0.72, 4.4, 8),
+        new THREE.MeshBasicMaterial()
+      );
+      const ruinSpotCoords = [
+        [-2.8, -27.5], [2.8, -27.5],
+        [-8.8, -34.0], [8.8, -34.0], [-7.5, -44.2], [7.5, -44.2]
+      ];
+      for (const [rx, rz] of ruinSpotCoords) {
+        const m = ruinColMesh.clone();
+        m.position.set(rx, getTerrainHeight(rx, rz) + 2.2, rz);
+        m.updateMatrixWorld(true);
+        bulletColliders.push(m);
+      }
+      return;
     }
 
-    // ---------------------------------------------------------
-    // B. INSTANCED FOREST TREES (High-FPS Triangle Budget: 90 Trees + Canopy Shadows)
-    // ---------------------------------------------------------
+    // 10. Foliage Groups (Trees, Bushes, Logs/Stumps, Flowers, Dense Grass Vegetation Mix & Clovers)
+    if (!foliageGroupsDone.trees &&
+      ['treeMaple', 'treeOakSet', 'treePine', 'treePoplar', 'treesWeb6', 'treeFree1', 'treeFree2', 'treeFree3', 'treeFan1', 'treeFan2', 'treeFan3', 'treePineScan'].every((k) => k in loadedStreamed)) {
+      foliageGroupsDone.trees = true;
+      buildTreesSection();
+      return;
+    }
+    if (!foliageGroupsDone.bushes &&
+      ['bushFan5', 'bushFan6', 'bushWeb4', 'bushWeb5'].every((k) => k in loadedStreamed)) {
+      foliageGroupsDone.bushes = true;
+      buildBushesSection();
+      return;
+    }
+    if (!foliageGroupsDone.logs &&
+      ['fallenLog', 'fallenBranch', 'treeStump'].every((k) => k in loadedStreamed)) {
+      foliageGroupsDone.logs = true;
+      buildLogsSection();
+      return;
+    }
+    if (!foliageGroupsDone.flowers &&
+      ['flowersWeb3', 'plantWeb1', 'plantWeb2'].every((k) => k in loadedStreamed)) {
+      foliageGroupsDone.flowers = true;
+      buildFlowersSection();
+      return;
+    }
+    if (!foliageGroupsDone.grass &&
+      ['grassVegMix', 'clovers', 'grass1', 'grass5', 'grass7'].every((k) => k in loadedStreamed)) {
+      foliageGroupsDone.grass = true;
+      buildGrassSection();
+    }
+  }
+
+  function buildTreesSection() {
     const heroTreeSpecies = [];
     const lightTreeSpecies = [];
     const registerTree = (gltf, opts, isHero = false) => {
       if (!gltf) return;
       const asset = extractNormalizedAsset(gltf.scene, {
         ...opts,
-        isFoliage: false, // per-material name heuristic keeps bark opaque & alpha-tests foliage
+        isFoliage: false,
         useLambert: true,
         stripDetailMaps: true,
         maxTexDim: isHero ? 512 : 384
       });
       if (asset) {
-        const entry = { asset, transforms: [], weight: opts.weight || 1, trunkRadius: opts.trunkRadius || 0.55 };
+        const entry = { asset, transforms: [], weight: opts.weight || 1, trunkRadius: opts.trunkRadius || 0.58 };
         if (isHero) heroTreeSpecies.push(entry);
         else lightTreeSpecies.push(entry);
       }
     };
 
-    // Cap 22k–25k hero scan trees to just 5 landmark placements (saves ~1.9M tris!)
-    registerTree(loaded.treeFan1, { targetHeight: 9.2, weight: 2.0, trunkRadius: 0.62 }, true);
-    registerTree(loaded.treeFan2, { targetHeight: 8.8, weight: 1.5, trunkRadius: 0.58 }, true);
-    registerTree(loaded.treeFan3, { targetHeight: 9.0, weight: 1.5, trunkRadius: 0.60 }, true);
-    registerTree(loaded.treePineScan, { targetHeight: 10.6, weight: 1.2, trunkRadius: 0.62 }, true);
+    registerTree(loadedStreamed.treeMaple, { targetHeight: 8.8, weight: 2.2, trunkRadius: 0.56 }, true);
+    registerTree(loadedStreamed.treePine, { targetHeight: 11.4, weight: 2.4, trunkRadius: 0.60 }, true);
+    if (loadedStreamed.treeOakSet) {
+      // Only extract bareOak (single grounded trunk Object_3 + canopy Object_2); Object_4/5 share a merged canopy with floating height offsets
+      const bareOak = extractNormalizedAsset(loadedStreamed.treeOakSet.scene, {
+        filter: (ch) => /^(Object_2|Object_3)$/i.test(ch.name),
+        targetHeight: 9.6,
+        useLambert: true,
+        stripDetailMaps: true,
+        alphaTest: 0.35,
+        maxTexDim: 512
+      });
+      if (bareOak) lightTreeSpecies.push({ asset: bareOak, transforms: [], weight: 0.9, trunkRadius: 0.62 });
+    }
+    registerTree(loadedStreamed.treeFan1, { targetHeight: 9.4, weight: 2.0, trunkRadius: 0.62 }, true);
+    registerTree(loadedStreamed.treeFan2, { targetHeight: 8.8, weight: 1.6, trunkRadius: 0.58 }, true);
+    registerTree(loadedStreamed.treeFan3, { targetHeight: 9.0, weight: 1.6, trunkRadius: 0.60 }, true);
+    if (loadedStreamed.treePineScan) {
+      // Split the two trees inside Lowpoly_Scan_Trees_Pack so neither trunk floats above the other's base!
+      const pineCrazy = extractNormalizedAsset(loadedStreamed.treePineScan.scene, {
+        filter: (ch) => /^(CrazyRootsLOW_CrazyRootsLOW_0|leaves_NeedlesLOW_0)$/i.test(ch.name),
+        targetHeight: 10.6,
+        useLambert: true,
+        stripDetailMaps: true,
+        alphaTest: 0.28,
+        maxTexDim: 512
+      });
+      if (pineCrazy) heroTreeSpecies.push({ asset: pineCrazy, transforms: [], weight: 1.4, trunkRadius: 0.60 });
 
-    // Lightweight 500–2,600 tri forest canopy species for dense woods at 60 FPS
-    registerTree(loaded.treePoplar, { targetHeight: 11.4, weight: 2.6, trunkRadius: 0.55 }, false);
-    if (loaded.treesWeb6) {
+      const pineGraf = extractNormalizedAsset(loadedStreamed.treePineScan.scene, {
+        filter: (ch) => /^(GrafTree2LOW_GrafTree2LOW_0|leaves1_NeedlesLOW_0|leaves2_NeedlesLOW_0)$/i.test(ch.name),
+        targetHeight: 9.8,
+        useLambert: true,
+        stripDetailMaps: true,
+        alphaTest: 0.28,
+        maxTexDim: 512
+      });
+      if (pineGraf) heroTreeSpecies.push({ asset: pineGraf, transforms: [], weight: 1.2, trunkRadius: 0.58 });
+    }
+
+    registerTree(loadedStreamed.treePoplar, { targetHeight: 11.4, weight: 2.4, trunkRadius: 0.55 }, false);
+    if (loadedStreamed.treesWeb6) {
       for (const [prefix, h, w] of [
-        ['tree-stylized-01_', 8.6, 2.2],
-        ['tree-stylized-04-green_', 9.6, 2.5],
+        ['tree-stylized-01_', 8.6, 2.0],
+        ['tree-stylized-04-green_', 9.6, 2.4],
         ['tree-stylized-05-autumn-brown_', 8.9, 1.8]
       ]) {
-        const asset = extractNormalizedAsset(loaded.treesWeb6.scene, {
+        const asset = extractNormalizedAsset(loadedStreamed.treesWeb6.scene, {
           filter: (ch) => ch.name.startsWith(prefix),
           targetHeight: h,
           useLambert: true,
@@ -1522,41 +2114,42 @@ export function buildHighQualityWorld(scene, renderer, isSoftwareGl) {
         if (asset) lightTreeSpecies.push({ asset, transforms: [], weight: w, trunkRadius: 0.52 });
       }
     }
-    registerTree(loaded.treeFree1, { targetHeight: 8.8, weight: 1.5, trunkRadius: 0.5 }, false);
-    registerTree(loaded.treeFree2, { targetHeight: 9.4, weight: 1.5, trunkRadius: 0.5 }, false);
-    registerTree(loaded.treeFree3, { targetHeight: 8.6, weight: 1.4, trunkRadius: 0.5 }, false);
+    registerTree(loadedStreamed.treeFree1, { targetHeight: 8.8, weight: 1.5, trunkRadius: 0.5 }, false);
+    registerTree(loadedStreamed.treeFree2, { targetHeight: 9.4, weight: 1.5, trunkRadius: 0.5 }, false);
+    registerTree(loadedStreamed.treeFree3, { targetHeight: 8.6, weight: 1.4, trunkRadius: 0.5 }, false);
 
-    const totalLightWeight = lightTreeSpecies.reduce((s, sp) => s + sp.weight, 0);
-    const pickLightTreeSpecies = () => {
-      let r = rng() * totalLightWeight;
-      for (const sp of lightTreeSpecies) {
+    const allSpecies = [...heroTreeSpecies, ...lightTreeSpecies];
+    const totalWeight = allSpecies.reduce((s, sp) => s + sp.weight, 0);
+    const pickTreeSpecies = () => {
+      let r = rng() * totalWeight;
+      for (const sp of allSpecies) {
         r -= sp.weight;
         if (r <= 0) return sp;
       }
-      return lightTreeSpecies[0];
+      return allSpecies[0];
     };
 
     const treeCoords = [];
-    const totalTreeTarget = 90;
-    const heroTreeCap = Math.min(5, heroTreeSpecies.length ? 5 : 0);
-    if (lightTreeSpecies.length > 0 || heroTreeSpecies.length > 0) {
-      for (let attempt = 0; attempt < 560 && treeCoords.length < totalTreeTarget; attempt++) {
+    const totalTreeTarget = 116;
+    if (allSpecies.length > 0) {
+      for (let attempt = 0; attempt < 720 && treeCoords.length < totalTreeTarget; attempt++) {
         const ang = rng() * Math.PI * 2;
-        const dist = 19 + rng() * 68;
+        const dist = 18 + rng() * 68;
         const tx = Math.cos(ang) * dist;
         const tz = Math.sin(ang) * dist;
 
-        // Keep roads, trails, central clearing, workshop/house pad, temple terrace, north sanctuary, crash clearing open
         if (Math.abs(tz) < 6.8 && tx > -34 && tx < 30) continue;
         if (Math.abs(tx) < 6.5 && tz > -48 && tz < 30) continue;
         if (tx > -58 && tx < -20 && Math.abs(tz) < 25) continue;
         if (tx > 21 && tx < 65 && Math.abs(tz) < 24) continue;
         if (Math.hypot(tx, tz + 38) < 13.5) continue;
         if (Math.hypot(tx + 24, tz - 33) < 8.5) continue;
+        if (Math.hypot(tx - LAUNCHPAD_POS.x, tz - LAUNCHPAD_POS.z) < 14.2) continue;
+        if (getCreekFactor(tx, tz) > 0.16) continue;
 
         let tooClose = false;
         for (const prev of treeCoords) {
-          if ((prev.x - tx) ** 2 + (prev.z - tz) ** 2 < 38) {
+          if ((prev.x - tx) ** 2 + (prev.z - tz) ** 2 < 32) {
             tooClose = true;
             break;
           }
@@ -1564,21 +2157,26 @@ export function buildHighQualityWorld(scene, renderer, isSoftwareGl) {
         if (tooClose) continue;
 
         const ty = getTerrainHeight(tx, tz);
-        const sc = 0.86 + rng() * 0.52;
-        const useHero = treeCoords.length < heroTreeCap && dist < 44 && heroTreeSpecies.length > 0;
-        const sp = useHero
-          ? heroTreeSpecies[treeCoords.length % heroTreeSpecies.length]
-          : (lightTreeSpecies.length ? pickLightTreeSpecies() : heroTreeSpecies[0]);
+        // Sample surrounding footprint terrain height so sloped hills never leave any side of a trunk floating!
+        const minSlopeY = Math.min(
+          ty,
+          getTerrainHeight(tx - 1.15, tz),
+          getTerrainHeight(tx + 1.15, tz),
+          getTerrainHeight(tx, tz - 1.15),
+          getTerrainHeight(tx, tz + 1.15)
+        );
+        const sc = 0.88 + rng() * 0.54;
+        const sp = pickTreeSpecies();
         const rotY = rng() * Math.PI * 2;
 
         sp.transforms.push(
           makeTransform(
             tx,
-            ty - 0.14,
+            minSlopeY - 0.30,
             tz,
-            (rng() - 0.5) * 0.05,
+            (rng() - 0.5) * 0.04,
             rotY,
-            (rng() - 0.5) * 0.05,
+            (rng() - 0.5) * 0.04,
             sc,
             sc * (0.94 + rng() * 0.14),
             sc,
@@ -1586,18 +2184,12 @@ export function buildHighQualityWorld(scene, renderer, isSoftwareGl) {
           )
         );
         treeCoords.push({ x: tx, z: tz, y: ty, scale: sc });
-
-        if (dist < 76) {
-          addCircleObstacle(tx, tz, sp.trunkRadius * sc);
-          addProxyCyl(tx, ty + 3.2 * sc, tz, sp.trunkRadius * sc * 0.9, 6.4 * sc);
-        }
+        if (dist < 76) addCircleObstacle(tx, tz, sp.trunkRadius * sc);
       }
 
-      for (const sp of heroTreeSpecies) spawnInstancedAsset(sp.asset, sp.transforms, { collider: false, chunked: true, renderOrder: 2 });
-      for (const sp of lightTreeSpecies) spawnInstancedAsset(sp.asset, sp.transforms, { collider: false, chunked: true, renderOrder: 2 });
+      for (const sp of allSpecies) spawnInstancedAsset(sp.asset, sp.transforms, { collider: false, chunked: true, renderOrder: 2 });
     }
 
-    // Dappled Canopy Ground Shadows under every placed tree (zero GPU shadow cost!)
     if (treeCoords.length > 0) {
       const canopyShadowMesh = new THREE.InstancedMesh(canopyGeo, canopyMat, treeCoords.length);
       const nVec = new THREE.Vector3();
@@ -1621,10 +2213,9 @@ export function buildHighQualityWorld(scene, renderer, isSoftwareGl) {
       canopyShadowMesh.updateMatrix();
       scene.add(canopyShadowMesh);
     }
+  }
 
-    // ---------------------------------------------------------
-    // C. BUSHES & SHRUBS (2 Hero Bushes + 44 Ultra-Light Shrubs)
-    // ---------------------------------------------------------
+  function buildBushesSection() {
     const heroBushes = [];
     const lightBushes = [];
     for (const [k, h, isHero] of [
@@ -1633,71 +2224,54 @@ export function buildHighQualityWorld(scene, renderer, isSoftwareGl) {
       ['bushWeb4', 1.25, false],
       ['bushWeb5', 1.45, false]
     ]) {
-      if (!loaded[k]) continue;
-      const asset = extractNormalizedAsset(loaded[k].scene, {
+      const gltf = loadedStreamed[k];
+      if (!gltf) continue;
+      const asset = extractNormalizedAsset(gltf.scene, {
         targetHeight: h,
         isFoliage: true,
         useLambert: true,
         stripDetailMaps: true,
-        maxTexDim: 256
+        maxTexDim: 384
       });
       if (asset) (isHero ? heroBushes : lightBushes).push({ asset, transforms: [] });
     }
     if (lightBushes.length > 0 || heroBushes.length > 0) {
       let bushPlaced = 0;
-      for (let i = 0; i < 64 && bushPlaced < 46; i++) {
+      for (let i = 0; i < 110 && bushPlaced < 72; i++) {
         const ang = rng() * Math.PI * 2;
-        const dist = 13 + rng() * 54;
+        const dist = 12 + rng() * 58;
         const bx = Math.cos(ang) * dist;
         const bz = Math.sin(ang) * dist;
         if (Math.abs(bz) < 5.6 && bx > -32 && bx < 28) continue;
         if (Math.abs(bx) < 5.4 && bz > -44 && bz < 28) continue;
         if (bx > -50 && bx < -30 && Math.abs(bz) < 9.5) continue;
+        if (Math.hypot(bx - LAUNCHPAD_POS.x, bz - LAUNCHPAD_POS.z) < 11.5) continue;
+        if (getCreekFactor(bx, bz) > 0.18) continue;
         const by = getTerrainHeight(bx, bz);
-        const sc = 0.92 + rng() * 0.62;
-        const sp = (bushPlaced < 2 && heroBushes.length)
-          ? heroBushes[bushPlaced % heroBushes.length]
-          : (lightBushes.length ? lightBushes[bushPlaced % lightBushes.length] : heroBushes[0]);
+        const sc = 0.92 + rng() * 0.65;
+        const pool = [...heroBushes, ...lightBushes];
+        const sp = pool[bushPlaced % pool.length];
         sp.transforms.push(
           makeTransform(bx, by - 0.06, bz, 0, rng() * Math.PI * 2, 0, sc, sc * (0.85 + rng() * 0.3), sc)
         );
         bushPlaced++;
       }
-      for (const sp of heroBushes) spawnInstancedAsset(sp.asset, sp.transforms, { receiveShadow: false, renderOrder: 10 });
+      for (const sp of heroBushes) spawnInstancedAsset(sp.asset, sp.transforms, { receiveShadow: false, chunked: true, renderOrder: 10 });
       for (const sp of lightBushes) spawnInstancedAsset(sp.asset, sp.transforms, { receiveShadow: false, chunked: true, renderOrder: 10 });
     }
+  }
 
-    // ---------------------------------------------------------
-    // D. FALLEN LOGS & BRANCHES (බිමට වැටුනු ගස් කදන්) — Slope-Aligned!
-    // ---------------------------------------------------------
-    const logAsset = loaded.fallenLog
-      ? extractNormalizedAsset(loaded.fallenLog.scene, {
-          targetLength: 3.6,
-          keepOpaque: true,
-          minRoughness: 0.85,
-          maxTexDim: 512
-        })
+  function buildLogsSection() {
+    const logAsset = loadedStreamed.fallenLog
+      ? extractNormalizedAsset(loadedStreamed.fallenLog.scene, { targetLength: 3.6, keepOpaque: true, minRoughness: 0.85, maxTexDim: 512 })
+      : null;
+    const branchAsset = loadedStreamed.fallenBranch
+      ? extractNormalizedAsset(loadedStreamed.fallenBranch.scene, { targetLength: 2.3, keepOpaque: true, minRoughness: 0.86, maxTexDim: 512 })
+      : null;
+    const stumpAsset = loadedStreamed.treeStump
+      ? extractNormalizedAsset(loadedStreamed.treeStump.scene, { targetHeight: 1.05, keepOpaque: true, minRoughness: 0.88, maxTexDim: 512 })
       : null;
 
-    const branchAsset = loaded.fallenBranch
-      ? extractNormalizedAsset(loaded.fallenBranch.scene, {
-          targetLength: 2.3,
-          keepOpaque: true,
-          minRoughness: 0.86,
-          maxTexDim: 512
-        })
-      : null;
-
-    const stumpAsset = loaded.treeStump
-      ? extractNormalizedAsset(loaded.treeStump.scene, {
-          targetHeight: 1.05,
-          keepOpaque: true,
-          minRoughness: 0.88,
-          maxTexDim: 512
-        })
-      : null;
-
-    // Helper: place slope-aligned fallen log on ground with collision & bullet proxy
     const placeFallenLog = (asset, lx, lz, yaw, scale, addCoverCollision) => {
       if (!asset) return null;
       const halfSpan = Math.max(asset.size.x, asset.size.z) * scale * 0.42;
@@ -1710,15 +2284,12 @@ export function buildHighQualityWorld(scene, renderer, isSoftwareGl) {
       const majorIsX = asset.size.x >= asset.size.z;
       const rx = majorIsX ? (rng() - 0.5) * 0.08 : -slopeTilt;
       const rz = majorIsX ? slopeTilt : (rng() - 0.5) * 0.08;
-
-      const t = makeTransform(lx, yMid, lz, rx, yaw, rz, scale, scale, scale);
       if (addCoverCollision) {
         const bw = asset.size.x * scale * 0.88;
         const bd = asset.size.z * scale * 0.88;
         addBoxObstacle(lx, lz, Math.max(0.7, bw), Math.max(0.7, bd), yaw);
-        addProxyBox(lx, yMid + asset.size.y * scale * 0.42, lz, bw, asset.size.y * scale * 0.85, bd, yaw);
       }
-      return t;
+      return makeTransform(lx, yMid, lz, rx, yaw, rz, scale, scale, scale);
     };
 
     if (logAsset) {
@@ -1744,6 +2315,7 @@ export function buildHighQualityWorld(scene, renderer, isSoftwareGl) {
         if (Math.abs(lx) < 6.5 && lz >= -45 && lz <= 28) continue;
         if (lx > -56 && lx < -22 && Math.abs(lz) < 22) continue;
         if (lx > 22 && lx < 64 && Math.abs(lz) < 23) continue;
+        if (Math.hypot(lx - LAUNCHPAD_POS.x, lz - LAUNCHPAD_POS.z) < 13.5) continue;
         const tr = placeFallenLog(logAsset, lx, lz, rng() * Math.PI * 2, 0.9 + rng() * 0.35, true);
         if (tr) logTransforms.push(tr);
       }
@@ -1760,142 +2332,87 @@ export function buildHighQualityWorld(scene, renderer, isSoftwareGl) {
         if (Math.abs(bz) < 5.5 && bx > -32 && bx < 28) continue;
         if (Math.abs(bx) < 5.5 && Math.abs(bz) < 42) continue;
         if (bx > -52 && bx < -30 && Math.abs(bz) < 10) continue;
+        if (Math.hypot(bx - LAUNCHPAD_POS.x, bz - LAUNCHPAD_POS.z) < 12.0) continue;
         const tr = placeFallenLog(branchAsset, bx, bz, rng() * Math.PI * 2, 0.9 + rng() * 0.4, false);
         if (tr) branchTransforms.push(tr);
       }
       spawnInstancedAsset(branchAsset, branchTransforms, {});
     }
 
-    // ---------------------------------------------------------
-    // E. CUT TREE STUMPS (කපපු ගස් වල මුල කැලි): 4 Hero + 14 Fast Fluted Bark Stumps
-    // ---------------------------------------------------------
-    const heroStumps = [
-      [-16.2, -10.5, 1.1], [16.8, -13.5, 1.05], [-16.5, 12.2, 1.0], [17.2, 11.2, 1.12]
-    ];
     if (stumpAsset) {
       const stumpTransforms = [];
-      for (const [sx, sz, sc] of heroStumps) {
+      for (const [sx, sz, sc] of [[-16.2, -10.5, 1.1], [16.8, -13.5, 1.05], [-16.5, 12.2, 1.0], [17.2, 11.2, 1.12]]) {
         const sy = getTerrainHeight(sx, sz);
         stumpTransforms.push(makeTransform(sx, sy - 0.1, sz, 0, rng() * Math.PI * 2, 0, sc, sc, sc));
         addCircleObstacle(sx, sz, 0.75 * sc);
-        addProxyCyl(sx, sy + 0.45 * sc, sz, 0.65 * sc, 1.0 * sc);
       }
       spawnInstancedAsset(stumpAsset, stumpTransforms, {});
     }
-    // Lightweight fluted procedural stumps in outer clearings (~80 tris each!)
-    {
-      const fastStumpGeo = new THREE.CylinderGeometry(0.42, 0.68, 0.95, 9, 2);
-      const fsPos = fastStumpGeo.attributes.position;
-      for (let i = 0; i < fsPos.count; i++) {
-        const px = fsPos.getX(i);
-        const py = fsPos.getY(i);
-        const pz = fsPos.getZ(i);
-        if (py < -0.15) {
-          const ang = Math.atan2(pz, px);
-          const rootFlare = 1.0 + 0.25 * Math.sin(ang * 5);
-          fsPos.setX(i, px * rootFlare);
-          fsPos.setZ(i, pz * rootFlare);
-        }
-      }
-      fastStumpGeo.computeVertexNormals();
-      const fastStumpCoords = [
-        [-22.5, -14.2, 1.08], [-32.0, -18.5, 1.0], [11.5, -26.5, 1.15], [-11.5, -24.5, 1.0]
-      ];
-      for (let attempt = 0; attempt < 120 && fastStumpCoords.length < 18; attempt++) {
-        const ang = rng() * Math.PI * 2;
-        const dist = 18 + rng() * 44;
-        const sx = Math.cos(ang) * dist;
-        const sz = Math.sin(ang) * dist;
-        if (Math.abs(sz) < 6.0 && sx > -32 && sx < 28) continue;
-        if (Math.abs(sx) < 6.0 && Math.abs(sz) < 42) continue;
-        if (sx > -56 && sx < -22 && Math.abs(sz) < 22) continue;
-        if (sx > 22 && sx < 64 && Math.abs(sz) < 23) continue;
-        fastStumpCoords.push([sx, sz, 0.88 + rng() * 0.48]);
-      }
-      const fastStumpInst = new THREE.InstancedMesh(fastStumpGeo, woodMat, fastStumpCoords.length);
-      fastStumpInst.castShadow = false;
-      fastStumpInst.receiveShadow = true;
-      for (let i = 0; i < fastStumpCoords.length; i++) {
-        const [sx, sz, sc] = fastStumpCoords[i];
-        const sy = getTerrainHeight(sx, sz);
-        dummy.position.set(sx, sy + 0.36 * sc, sz);
-        dummy.rotation.set(0, rng() * Math.PI * 2, 0);
-        dummy.scale.set(sc, sc, sc);
-        dummy.updateMatrix();
-        fastStumpInst.setMatrixAt(i, dummy.matrix);
-        addCircleObstacle(sx, sz, 0.72 * sc);
-        addProxyCyl(sx, sy + 0.45 * sc, sz, 0.6 * sc, 0.95 * sc);
-      }
-      fastStumpInst.instanceMatrix.needsUpdate = true;
-      fastStumpInst.computeBoundingSphere();
-      fastStumpInst.matrixAutoUpdate = false;
-      fastStumpInst.updateMatrix();
-      scene.add(fastStumpInst);
-    }
+  }
 
-    // ---------------------------------------------------------
-    // F. FLOWER PLANTS (මල් ගස් — Daisies, Daffodils & Clover Blooms)
-    // ---------------------------------------------------------
+  function buildFlowersSection() {
     const flowerAssets = [];
-    if (loaded.flowersWeb3) {
+    if (loadedStreamed.flowersWeb3) {
       for (const [prefix, h] of [
-        ['daisy-flower-diffuse-02', 0.74],
-        ['daffodil-flower-01', 0.68],
-        ['daffodil-flower-02', 0.68],
-        ['daisy-flower-diffuse-03', 0.64]
+        ['daisy-flower-diffuse-02', 0.72],
+        ['daffodil-flower-01', 0.66],
+        ['daffodil-flower-02', 0.66]
       ]) {
-        const asset = extractNormalizedAsset(loaded.flowersWeb3.scene, {
+        const asset = extractNormalizedAsset(loadedStreamed.flowersWeb3.scene, {
           filter: (ch) => ch.name.startsWith(prefix),
           targetHeight: h,
           isFoliage: true,
           useLambert: true,
           stripDetailMaps: true,
-          maxTexDim: 256,
+          maxTexDim: 384,
           cullDist: 56
         });
         if (asset) flowerAssets.push({ asset, transforms: [] });
       }
     }
     for (const [pk, h] of [['plantWeb1', 0.56], ['plantWeb2', 0.52]]) {
-      if (!loaded[pk]) continue;
-      const asset = extractNormalizedAsset(loaded[pk].scene, {
+      const gltf = loadedStreamed[pk];
+      if (!gltf) continue;
+      const asset = extractNormalizedAsset(gltf.scene, {
         targetHeight: h,
         isFoliage: true,
         useLambert: true,
         stripDetailMaps: true,
-        maxTexDim: 256,
+        maxTexDim: 384,
         cullDist: 56
       });
       if (asset) flowerAssets.push({ asset, transforms: [] });
     }
-
     if (flowerAssets.length > 0) {
       const flowerHubs = [
         [20.2, -6.2], [20.2, 6.2], [17.0, -6.0], [17.0, 6.0],
         [33.0, 12.2], [38.5, 12.2], [33.0, 6.5],
         [-36.5, -10.5], [-46.2, -10.8],
-        [-5.8, -26.5], [5.8, -26.5], [-6.2, -35.5], [6.2, -35.5]
+        [-5.8, -26.5], [5.8, -26.5], [-6.2, -35.5], [6.2, -35.5],
+        [26.5, 34.5], [41.5, 32.0]
       ];
       for (const [hx, hz] of flowerHubs) {
-        for (let k = 0; k < 4; k++) {
-          const fx = hx + (rng() - 0.5) * 3.2;
-          const fz = hz + (rng() - 0.5) * 3.2;
+        for (let k = 0; k < 5; k++) {
+          const fx = hx + (rng() - 0.5) * 3.6;
+          const fz = hz + (rng() - 0.5) * 3.6;
           const fy = getTerrainHeight(fx, fz);
           const sc = 0.95 + rng() * 0.55;
-          const sp = flowerAssets[(k + Math.floor(rng() * 4)) % flowerAssets.length];
+          const sp = flowerAssets[(k + Math.floor(rng() * flowerAssets.length)) % flowerAssets.length];
           sp.transforms.push(makeTransform(fx, fy - 0.02, fz, 0, rng() * Math.PI * 2, 0, sc, sc, sc));
         }
       }
       let fCount = 0;
-      for (let attempt = 0; attempt < 520 && fCount < 110; attempt++) {
+      for (let attempt = 0; attempt < 680 && fCount < 165; attempt++) {
         const ang = rng() * Math.PI * 2;
-        const dist = 10.5 + rng() * 45;
+        const dist = 10.0 + rng() * 54;
         const fx = Math.cos(ang) * dist;
         const fz = Math.sin(ang) * dist;
         if (Math.abs(fz) < 4.5 && fx > -31 && fx < 23) continue;
         if (Math.abs(fx) < 4.5 && Math.abs(fz) < 27) continue;
         if (fx > -53 && fx < -31 && Math.abs(fz) < 10) continue;
         if (fx > 27.5 && fx < 62 && Math.abs(fz) < 22) continue;
+        if (Math.hypot(fx - LAUNCHPAD_POS.x, fz - LAUNCHPAD_POS.z) < 8.4) continue;
+        if (getCreekFactor(fx, fz) > 0.25) continue;
         const fy = getTerrainHeight(fx, fz);
         const sc = 0.92 + rng() * 0.65;
         const sp = flowerAssets[fCount % flowerAssets.length];
@@ -1904,74 +2421,355 @@ export function buildHighQualityWorld(scene, renderer, isSoftwareGl) {
       }
       for (const sp of flowerAssets) spawnInstancedAsset(sp.asset, sp.transforms, { receiveShadow: false, chunked: true, renderOrder: 10 });
     }
+  }
 
-    // ---------------------------------------------------------
-    // G. LUSH WIND-SWAYING GRASS (තනකොල) — 300 Chunked + GPU-Culled Tufts!
-    // ---------------------------------------------------------
-    const grassAssets = [];
-    for (const [gk, h] of [
-      ['grass1', 0.78],
-      ['grass5', 0.74],
-      ['grass7', 0.80]
-    ]) {
-      if (!loaded[gk]) continue;
-      const asset = extractNormalizedAsset(loaded[gk].scene, {
+  function buildGrassSection() {
+    const grassMixTemplates = [];
+    const grassPackSpecies = [];
+
+    // Extract 1 clean upright prototype per unique material from grass_vegitation_mix.glb (ignoring world scatter offsets!)
+    if (loadedStreamed.grassVegMix) {
+      loadedStreamed.grassVegMix.scene.updateMatrixWorld(true);
+      const repMeshByMat = new Map();
+      loadedStreamed.grassVegMix.scene.traverse((ch) => {
+        if (!ch.isMesh || !ch.geometry || !ch.material) return;
+        const matKey = Array.isArray(ch.material) ? ch.material[0] : ch.material;
+        if (!repMeshByMat.has(matKey)) repMeshByMat.set(matKey, ch);
+      });
+      for (const [matObj, repMesh] of repMeshByMat.entries()) {
+        const probeBox = new THREE.Box3();
+        const probeGeo = repMesh.geometry.clone();
+        probeGeo.applyMatrix4(repMesh.matrixWorld);
+        probeGeo.computeBoundingBox();
+        probeBox.copy(probeGeo.boundingBox);
+        probeGeo.dispose();
+        const sz = probeBox.getSize(new THREE.Vector3());
+        if (sz.y < 0.005) continue;
+        const horiz = Math.max(sz.x, sz.z);
+        const isGroundCarpet = sz.y < horiz * 0.14;
+        const isTuftMat = !isGroundCarpet && sz.y < horiz * 0.34;
+        const asset = extractNormalizedAsset(loadedStreamed.grassVegMix.scene, {
+          filter: (ch) => ch === repMesh,
+          ...(isGroundCarpet
+            ? { targetLength: 2.35 }
+            : isTuftMat
+              ? { targetLength: 1.72 }
+              : { targetHeight: THREE.MathUtils.clamp(sz.y > horiz * 0.7 ? 0.74 : 0.66, 0.56, 0.78) }),
+          isFoliage: true,
+          useLambert: true,
+          stripDetailMaps: true,
+          alphaTest: isGroundCarpet ? 0.08 : 0.18,
+          maxTexDim: 512,
+          cullDist: 68,
+          windAmp: isGroundCarpet ? 0.045 : 0.115,
+          windFreq: 2.35,
+          windBaseY: 0.03,
+          windHeightSpan: isGroundCarpet ? 0.25 : 0.68
+        });
+        if (asset) {
+          grassMixTemplates.push({
+            asset,
+            yBoost: isGroundCarpet ? 2.15 : isTuftMat ? 1.72 : 1.12,
+            weight: isGroundCarpet ? 1 : isTuftMat ? 3 : 2,
+            transforms: []
+          });
+        }
+      }
+    }
+
+    // Extract single clover clump D01 from clovers_plants_foliage.glb
+    if (loadedStreamed.clovers) {
+      const cloverAsset = extractNormalizedAsset(loadedStreamed.clovers.scene, {
+        filter: (ch) => ch.name === 'D01_phong2_0',
+        targetLength: 1.55,
+        isFoliage: true,
+        useLambert: true,
+        stripDetailMaps: true,
+        alphaTest: 0.28,
+        maxTexDim: 512,
+        cullDist: 56,
+        windAmp: 0.04,
+        windFreq: 2.0,
+        windBaseY: 0.02,
+        windHeightSpan: 0.24
+      });
+      if (cloverAsset) grassPackSpecies.push({ asset: cloverAsset, transforms: [] });
+    }
+
+    for (const [gk, h] of [['grass1', 0.56], ['grass5', 0.52], ['grass7', 0.58]]) {
+      const gltf = loadedStreamed[gk];
+      if (!gltf) continue;
+      const asset = extractNormalizedAsset(gltf.scene, {
         targetHeight: h,
         isFoliage: true,
         useLambert: true,
         stripDetailMaps: true,
-        maxTexDim: 256,
-        cullDist: 46,
-        windAmp: 0.095,
+        maxTexDim: 384,
+        cullDist: 52,
+        windAmp: 0.08,
         windFreq: 2.2,
         windBaseY: 0.05,
-        windHeightSpan: 0.74
+        windHeightSpan: 0.56
       });
-      if (asset) grassAssets.push({ asset, transforms: [] });
+      if (asset) grassPackSpecies.push({ asset, transforms: [] });
     }
 
-    if (grassAssets.length > 0) {
-      let gCount = 0;
-      const targetGrass = 300;
-      for (let attempt = 0; attempt < 1100 && gCount < targetGrass; attempt++) {
+    const isValidGrassSpot = (gx, gz) => {
+      if (Math.abs(gz) < 4.4 && gx > -32 && gx < 23) return false;
+      if (Math.abs(gx) < 4.4 && gz > -28 && gz < 28) return false;
+      if (Math.hypot(gx, gz) < 11.8) return false;
+      if (gx > -53.5 && gx < -31 && Math.abs(gz) < 9.5) return false;
+      if (gx > -47.5 && gx < -35.5 && gz > -20 && gz < -10) return false;
+      if (gx > 27.6 && gx < 62.5 && Math.abs(gz) < 22) return false;
+      if (Math.hypot(gx - LAUNCHPAD_POS.x, gz - LAUNCHPAD_POS.z) < 7.6) return false;
+      if (getCreekFactor(gx, gz) > 0.24) return false;
+      return true;
+    };
+
+    // Dominant lush grass_vegitation_mix scatter across meadows, pathsides, outskirts & launchpad perimeter (2,150 clumps!)
+    if (grassMixTemplates.length > 0) {
+      const mixPool = [];
+      for (const tpl of grassMixTemplates) {
+        for (let w = 0; w < tpl.weight; w++) mixPool.push(tpl);
+      }
+      let mCount = 0;
+      const targetMix = 2150;
+      for (let attempt = 0; attempt < 6200 && mCount < targetMix; attempt++) {
         const ang = rng() * Math.PI * 2;
-        const dist = 10.5 + rng() * 48;
+        const dist = 9.0 + Math.pow(rng(), 0.78) * 58.0;
         const gx = Math.cos(ang) * dist;
         const gz = Math.sin(ang) * dist;
-
-        if (Math.abs(gz) < 4.5 && gx > -31 && gx < 23) continue;
-        if (Math.abs(gx) < 4.5 && Math.abs(gz) < 27) continue;
-        if (gx > -53 && gx < -31 && Math.abs(gz) < 10) continue;
-        if (gx > -48 && gx < -35 && gz > -20 && gz < -10) continue;
-        if (gx > 27.5 && gx < 62 && Math.abs(gz) < 22) continue;
-
+        if (!isValidGrassSpot(gx, gz)) continue;
         const gy = getTerrainHeight(gx, gz);
-        const sc = 1.05 + rng() * 0.85;
-        const sp = grassAssets[gCount % grassAssets.length];
+        const sc = 0.96 + rng() * 0.72;
+        const sp = mixPool[mCount % mixPool.length];
         sp.transforms.push(
           makeTransform(
             gx,
-            gy - 0.03,
+            gy - 0.008,
             gz,
             (rng() - 0.5) * 0.12,
             rng() * Math.PI * 2,
             (rng() - 0.5) * 0.12,
             sc,
-            sc * (0.85 + rng() * 0.45),
+            sc * sp.yBoost * (0.88 + rng() * 0.36),
             sc,
-            new THREE.Color().setRGB(0.84 + rng() * 0.24, 0.88 + rng() * 0.22, 0.8 + rng() * 0.22)
+            new THREE.Color().setRGB(0.92 + rng() * 0.24, 0.96 + rng() * 0.22, 0.86 + rng() * 0.22)
+          )
+        );
+        mCount++;
+      }
+      for (const sp of grassMixTemplates) {
+        spawnInstancedAsset(sp.asset, sp.transforms, { receiveShadow: false, chunked: true, renderOrder: 10 });
+      }
+    }
+
+    // Subtle secondary Clovers & Realistic_Grass_Pack accent (280 clumps total so grass_vegitation_mix stays primary)
+    if (grassPackSpecies.length > 0) {
+      let gCount = 0;
+      const targetGrass = 280;
+      for (let attempt = 0; attempt < 1100 && gCount < targetGrass; attempt++) {
+        const ang = rng() * Math.PI * 2;
+        const dist = 9.5 + Math.sqrt(rng()) * 54.0;
+        const gx = Math.cos(ang) * dist;
+        const gz = Math.sin(ang) * dist;
+        if (!isValidGrassSpot(gx, gz)) continue;
+        const gy = getTerrainHeight(gx, gz);
+        const sc = 0.88 + rng() * 0.62;
+        const sp = grassPackSpecies[gCount % grassPackSpecies.length];
+        sp.transforms.push(
+          makeTransform(
+            gx,
+            gy - 0.015,
+            gz,
+            (rng() - 0.5) * 0.10,
+            rng() * Math.PI * 2,
+            (rng() - 0.5) * 0.10,
+            sc,
+            sc * (0.88 + rng() * 0.35),
+            sc,
+            new THREE.Color().setRGB(0.88 + rng() * 0.22, 0.92 + rng() * 0.20, 0.84 + rng() * 0.20)
           )
         );
         gCount++;
       }
-      for (const sp of grassAssets) spawnInstancedAsset(sp.asset, sp.transforms, { receiveShadow: false, chunked: true, renderOrder: 10 });
+      for (const sp of grassPackSpecies) {
+        spawnInstancedAsset(sp.asset, sp.transforms, { receiveShadow: false, chunked: true, renderOrder: 10 });
+      }
+    }
+  }
+
+  // Stage 1: Fast Core Boot (ONLY Teleporter Pad + Radar Battery + immediate collision proxies)
+  async function loadLibraryAssets(gltfLoader, onProgress) {
+    storedGltfLoader = gltfLoader;
+    const coreEntries = Object.entries(CORE_PROPS);
+    const loadedCore = {};
+    const prog = new Array(coreEntries.length).fill(0);
+
+    const emitProgress = () => {
+      if (!onProgress) return;
+      onProgress(prog.reduce((a, b) => a + b, 0) / coreEntries.length);
+    };
+
+    await Promise.all(
+      coreEntries.map(([key, url], idx) =>
+        new Promise((resolve) => {
+          gltfLoader.load(
+            url,
+            (gltf) => {
+              loadedCore[key] = gltf;
+              prog[idx] = 1;
+              emitProgress();
+              resolve();
+            },
+            (xhr) => {
+              if (xhr && xhr.lengthComputable && xhr.total > 0) {
+                prog[idx] = Math.min(0.98, xhr.loaded / xhr.total);
+                emitProgress();
+              }
+            },
+            (err) => {
+              console.warn(`Optional core prop ${key}:`, err?.message || err);
+              prog[idx] = 1;
+              emitProgress();
+              resolve();
+            }
+          );
+        })
+      )
+    );
+
+    // Mount Sci-Fi Mobile Teleporter + Exact Rear Bezier Cable Terminal Snap for Compact Radar Battery
+    if (loadedCore.teleporter) {
+      const tpRoot = loadedCore.teleporter.scene;
+      tpRoot.updateMatrixWorld(true);
+      let padMesh = null;
+      let cableMesh = null;
+      tpRoot.traverse((ch) => {
+        if (!ch.isMesh) return;
+        ch.material = sanitizeMaterial(ch.material, { allowMetal: true, minRoughness: 0.32, envMapIntensity: 0.85, maxTexDim: 1024 });
+        ch.castShadow = !isSoftwareGl;
+        ch.receiveShadow = true;
+        if (/cylinder/i.test(ch.name)) padMesh = ch;
+        if (/bezier/i.test(ch.name)) cableMesh = ch;
+      });
+
+      // Measure pad cylinder in original space to compute unified scale (~4.9m pad width)
+      const padBoxLocal = new THREE.Box3();
+      if (padMesh) padBoxLocal.setFromObject(padMesh);
+      else padBoxLocal.setFromObject(tpRoot);
+      const padSize = padBoxLocal.getSize(new THREE.Vector3());
+      const padCenter = padBoxLocal.getCenter(new THREE.Vector3());
+      const fullBox = new THREE.Box3().setFromObject(tpRoot);
+      const tpScale = 4.9 / Math.max(0.01, padSize.x, padSize.z);
+
+      const tpWrapper = new THREE.Group();
+      tpRoot.scale.setScalar(tpScale);
+      tpRoot.position.set(-padCenter.x * tpScale, -fullBox.min.y * tpScale, -padCenter.z * tpScale);
+      tpWrapper.add(tpRoot);
+      tpWrapper.position.set(LAUNCHPAD_POS.x, lpDeckTopY - 0.01, LAUNCHPAD_POS.z);
+      tpWrapper.rotation.y = teleporter.forwardYaw;
+      scene.add(tpWrapper);
+      tpWrapper.updateMatrixWorld(true);
+
+      if (padMesh) {
+        const padWorldBox = new THREE.Box3().setFromObject(padMesh);
+        padWorldBox.getCenter(teleporter.padCenter);
+        teleporter.padTopY = padWorldBox.max.y + 0.01;
+        teleporterPadRing.position.set(teleporter.padCenter.x, teleporter.padTopY + 0.02, teleporter.padCenter.z);
+        teleporterBeamMesh.position.set(teleporter.padCenter.x, teleporter.padTopY + 6.75, teleporter.padCenter.z);
+      }
+
+      // Trace BezierCurve_teleporter_0 world vertices to find farthest terminal away from padCenter!
+      let cableEndWorld = new THREE.Vector3(LAUNCHPAD_POS.x - 4.4, lpDeckTopY, LAUNCHPAD_POS.z + 3.6);
+      if (cableMesh && cableMesh.geometry && cableMesh.geometry.attributes.position) {
+        cableMesh.updateMatrixWorld(true);
+        const cAttr = cableMesh.geometry.attributes.position;
+        const vTmp = new THREE.Vector3();
+        let bestDistSq = -1;
+        for (let i = 0; i < cAttr.count; i++) {
+          vTmp.fromBufferAttribute(cAttr, i).applyMatrix4(cableMesh.matrixWorld);
+          const dx = vTmp.x - teleporter.padCenter.x;
+          const dz = vTmp.z - teleporter.padCenter.z;
+          const dSq = dx * dx + dz * dz;
+          if (dSq > bestDistSq) {
+            bestDistSq = dSq;
+            cableEndWorld.copy(vTmp);
+          }
+        }
+      }
+      teleporter.batteryPos.copy(cableEndWorld);
+      teleporter.ready = true;
+
+      if (loadedCore.radar) {
+        // Preserve SkinnedMesh bone pose so the battery stands upright on its 4 feet instead of lying flat in bind pose!
+        const radarRoot = loadedCore.radar.scene;
+        radarRoot.traverse((ch) => {
+          if (!ch.isMesh) return;
+          ch.material = sanitizeMaterial(ch.material, {
+            allowMetal: true,
+            minRoughness: 0.36,
+            envMapIntensity: 0.88,
+            maxTexDim: 1024
+          });
+          ch.castShadow = !isSoftwareGl;
+          ch.receiveShadow = true;
+          ch.frustumCulled = false;
+        });
+        radarRoot.updateMatrixWorld(true);
+
+        const posedBox = new THREE.Box3();
+        const vTmp = new THREE.Vector3();
+        radarRoot.traverse((ch) => {
+          if (!ch.isMesh || !ch.geometry) return;
+          if (ch.isSkinnedMesh && ch.skeleton) {
+            ch.skeleton.update();
+            const posAttr = ch.geometry.attributes.position;
+            const step = posAttr.count > 12000 ? 3 : 1;
+            for (let i = 0; i < posAttr.count; i += step) {
+              ch.getVertexPosition(i, vTmp).applyMatrix4(ch.matrixWorld);
+              posedBox.expandByPoint(vTmp);
+            }
+          } else {
+            const b = new THREE.Box3().setFromObject(ch);
+            posedBox.union(b);
+          }
+        });
+
+        const posedSize = posedBox.getSize(new THREE.Vector3());
+        const posedCenter = posedBox.getCenter(new THREE.Vector3());
+        if (posedSize.y > 0.01) {
+          const rScale = 2.35 / posedSize.y;
+          radarRoot.scale.multiplyScalar(rScale);
+          radarRoot.position.set(
+            -posedCenter.x * rScale,
+            -posedBox.min.y * rScale,
+            -posedCenter.z * rScale
+          );
+          const radarHi = new THREE.Group();
+          radarHi.add(radarRoot);
+
+          const bx = cableEndWorld.x;
+          const bz = cableEndWorld.z;
+          const by = getTerrainHeight(bx, bz) - 0.02;
+          const awayAngle = Math.atan2(bx - teleporter.padCenter.x, bz - teleporter.padCenter.z);
+          const proxyGeo = new THREE.CylinderGeometry(0.62, 0.72, 2.25, 10);
+          proxyGeo.translate(0, 1.12, 0);
+          const radarLOD = createAssetLOD(radarHi, proxyGeo, darkIronMat, 42, 92);
+          radarLOD.position.set(bx, by, bz);
+          radarLOD.rotation.y = awayAngle;
+          scene.add(radarLOD);
+          worldColliders.push(radarLOD);
+          addCircleObstacle(bx, bz, 1.05);
+          addProxyCyl(bx, by + 1.12, bz, 0.82, 2.25);
+        }
+      }
     }
 
-    // ---------------------------------------------------------
-    // H. REBUILD MERGED STATIC BULLET RAYCAST PROXY (ONLY 2 MESHES TOTAL!)
-    // ---------------------------------------------------------
+    // Merge immediate core bullet collision proxies
     const staticProxyGeo = mergeGroup(bulletProxyGeos);
     bulletProxyGeos.forEach((g) => g.dispose());
+    bulletProxyGeos.length = 0;
     if (staticProxyGeo) {
       const staticProxyMesh = new THREE.Mesh(staticProxyGeo, new THREE.MeshBasicMaterial());
       staticProxyMesh.updateMatrixWorld(true);
@@ -1979,6 +2777,45 @@ export function buildHighQualityWorld(scene, renderer, isSoftwareGl) {
     }
 
     if (onProgress) onProgress(1);
+  }
+
+  // Stage 2: Non-blocking Background Streaming Queue (distance-sorted, max 4 concurrent downloads)
+  function startBackgroundStreaming() {
+    if (streamStarted || !storedGltfLoader) return;
+    streamStarted = true;
+
+    const sortedQueue = [...STREAM_QUEUE_DEFS].sort((a, b) => {
+      const da = Math.hypot(a.anchorX - LAUNCHPAD_POS.x, a.anchorZ - LAUNCHPAD_POS.z) + (a.priorityBoost || 0);
+      const db = Math.hypot(b.anchorX - LAUNCHPAD_POS.x, b.anchorZ - LAUNCHPAD_POS.z) + (b.priorityBoost || 0);
+      return da - db;
+    });
+
+    let qIdx = 0;
+    let inFlight = 0;
+    const pumpQueue = () => {
+      while (inFlight < 4 && qIdx < sortedQueue.length) {
+        const entry = sortedQueue[qIdx++];
+        inFlight++;
+        storedGltfLoader.load(
+          entry.url,
+          (gltf) => {
+            inFlight--;
+            loadedStreamed[entry.key] = gltf;
+            pendingBuildQueue.push({ key: entry.key, gltf });
+            pumpQueue();
+          },
+          undefined,
+          (err) => {
+            inFlight--;
+            console.warn(`Optional streamed prop ${entry.key}:`, err?.message || err);
+            loadedStreamed[entry.key] = null;
+            pendingBuildQueue.push({ key: entry.key, gltf: null });
+            pumpQueue();
+          }
+        );
+      }
+    };
+    pumpQueue();
   }
 
   // =========================================================
@@ -2105,11 +2942,53 @@ export function buildHighQualityWorld(scene, renderer, isSoftwareGl) {
   const sunOffset = sunDirection.clone().multiplyScalar(80);
   let lastShadowX = 9999;
   let lastShadowZ = 9999;
-  function updateEnvironment(elapsed, delta, playerPos) {
+  let zoneCullAccum = 0;
+
+  function updateEnvironment(elapsed, delta, playerPos, camera) {
     skyUniforms.uTime.value = elapsed;
+    waterUniform.uTime.value = elapsed;
+    splatUniforms.uTime.value = elapsed;
     windUniform.uTime.value = elapsed;
+    teleporterBeamUniforms.uTime.value = elapsed;
+    teleporterBeamUniforms.uBoost.value = THREE.MathUtils.damp(
+      teleporterBeamUniforms.uBoost.value,
+      teleporterBeamBoostTarget,
+      5.5,
+      delta
+    );
+    teleporterPadRingMat.opacity = 0.58 + Math.sin(elapsed * 4.2) * 0.14 + teleporterBeamUniforms.uBoost.value * 0.22;
+
+    let builtThisFrame = 0;
+    while (pendingBuildQueue.length > 0 && builtThisFrame < 2) {
+      buildStreamedAssetNow(pendingBuildQueue.shift());
+      builtThisFrame++;
+    }
+
     if (playerPos) {
       windUniform.uCamPos.value.copy(playerPos);
+
+      // Hysteresis distance culling for Zone Chunks (checked cleanly every ~120ms, 0 GC)
+      zoneCullAccum += delta;
+      if (zoneCullAccum >= 0.12) {
+        zoneCullAccum = 0;
+        for (let i = 0; i < zoneChunks.length; i++) {
+          const zc = zoneChunks[i];
+          const dx = playerPos.x - zc.x;
+          const dz = playerPos.z - zc.z;
+          const dSq = dx * dx + dz * dz;
+          if (zc.group.visible && dSq > zc.exitR * zc.exitR) {
+            zc.group.visible = false;
+          } else if (!zc.group.visible && dSq < zc.enterR * zc.enterR) {
+            zc.group.visible = true;
+          }
+        }
+      }
+    }
+
+    if (camera) {
+      for (let i = 0; i < activeLODs.length; i++) {
+        activeLODs[i].update(camera);
+      }
     }
 
     if (sunLight.castShadow && playerPos) {
@@ -2140,7 +3019,7 @@ export function buildHighQualityWorld(scene, renderer, isSoftwareGl) {
       emberLife[i] += delta * 0.55;
       if (emberLife[i] >= 1) {
         emberLife[i] = 0;
-        eAttr.setXYZ(i, burnX + (Math.random() - 0.5) * 0.42, 0.82, burnZ + (Math.random() - 0.5) * 0.42);
+        eAttr.setXYZ(i, burnX + (Math.random() - 0.5) * 0.42, burnGroundY + 0.35, burnZ + (Math.random() - 0.5) * 0.42);
       } else {
         const y = eAttr.getY(i) + delta * 1.45;
         const x = eAttr.getX(i) + Math.sin(elapsed * 4 + i) * delta * 0.25;
@@ -2156,7 +3035,9 @@ export function buildHighQualityWorld(scene, renderer, isSoftwareGl) {
     obstacles,
     worldColliders,
     bulletColliders,
+    teleporter,
     loadLibraryAssets,
+    startBackgroundStreaming,
     resolveWorldCollision,
     isPositionClear,
     updateEnvironment,
@@ -2164,7 +3045,8 @@ export function buildHighQualityWorld(scene, renderer, isSoftwareGl) {
       { name: 'OUTPOST', x: -42, z: -4, color: '#f6ad55' },
       { name: 'TEMPLE', x: 46, z: 0, color: '#f6e05e' },
       { name: 'RUINS', x: 0, z: -38, color: '#68d391' },
-      { name: 'CRASH', x: -24, z: 33, color: '#63b3ed' }
+      { name: 'CRASH', x: -24, z: 33, color: '#63b3ed' },
+      { name: 'TELEPORT', x: LAUNCHPAD_POS.x, z: LAUNCHPAD_POS.z, color: '#38bdf8', isTeleporter: true }
     ]
   };
 }

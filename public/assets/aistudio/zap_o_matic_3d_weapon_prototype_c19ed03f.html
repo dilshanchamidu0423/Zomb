@@ -1,0 +1,1668 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Zap-O-Matic MK-IV — Cyber Rose Prototype</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&family=Orbitron:wght@600;700;800&display=swap" rel="stylesheet">
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    :root {
+      --accent: #f472b6;
+      --accent-secondary: #a855f7;
+      --accent-glow: rgba(236, 72, 153, 0.6);
+      --danger: #f43f5e;
+      --panel-bg: rgba(14, 9, 24, 0.82);
+      --border-subtle: rgba(192, 132, 252, 0.28);
+    }
+
+    body {
+      background: radial-gradient(circle at 50% 42%, #231130 0%, #0d0717 60%, #040308 100%);
+      color: #e2e8f0;
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+      overflow: hidden;
+      height: 100vh;
+      width: 100vw;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    #canvas-container {
+      width: 100vw;
+      height: 100vh;
+      position: fixed;
+      inset: 0;
+      z-index: 1;
+    }
+
+    /* Top Bar HUD */
+    .top-bar {
+      position: fixed;
+      top: 18px;
+      left: 20px;
+      right: 20px;
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 12px;
+      z-index: 10;
+      pointer-events: none;
+    }
+
+    .weapon-badge {
+      pointer-events: auto;
+      background: var(--panel-bg);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border: 1px solid var(--border-subtle);
+      border-radius: 14px;
+      padding: 10px 16px;
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.55);
+    }
+
+    .weapon-title {
+      font-family: 'Orbitron', sans-serif;
+      font-size: 14px;
+      font-weight: 800;
+      letter-spacing: 1.6px;
+      color: #f8fafc;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .weapon-title .tag {
+      font-size: 10px;
+      padding: 2px 7px;
+      border-radius: 99px;
+      background: rgba(244, 114, 182, 0.16);
+      border: 1px solid var(--accent);
+      color: var(--accent);
+      letter-spacing: 1px;
+    }
+
+    .weapon-sub {
+      font-size: 11px;
+      color: #94a3b8;
+      margin-top: 3px;
+      letter-spacing: 0.4px;
+    }
+
+    .controls-pill {
+      pointer-events: auto;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: flex-end;
+      gap: 8px;
+    }
+
+    .icon-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      background: var(--panel-bg);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      color: #e2e8f0;
+      border: 1px solid var(--border-subtle);
+      border-radius: 12px;
+      padding: 9px 13px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.18s ease;
+      box-shadow: 0 8px 22px rgba(0, 0, 0, 0.45);
+    }
+
+    .icon-btn:hover {
+      border-color: var(--accent);
+      transform: translateY(-1px);
+      box-shadow: 0 0 16px var(--accent-glow);
+    }
+
+    .icon-btn.active {
+      border-color: var(--accent);
+      background: rgba(244, 114, 182, 0.18);
+      color: #ffffff;
+    }
+
+    .color-dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      display: inline-block;
+      box-shadow: 0 0 8px currentColor;
+    }
+
+    /* Bottom Firing HUD */
+    .hud {
+      position: fixed;
+      bottom: 24px;
+      left: 50%;
+      transform: translateX(-50%);
+      display: flex;
+      align-items: center;
+      gap: 18px;
+      background: var(--panel-bg);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      padding: 14px 22px;
+      border-radius: 16px;
+      border: 1px solid rgba(244, 114, 182, 0.35);
+      box-shadow: 0 16px 40px rgba(0, 0, 0, 0.7), 0 0 28px rgba(192, 38, 211, 0.2);
+      z-index: 10;
+      max-width: 94vw;
+    }
+
+    .battery-box {
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+      min-width: 165px;
+    }
+
+    .battery-label {
+      font-family: 'Orbitron', sans-serif;
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 1.2px;
+      color: #cbd5e1;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+
+    #status-label {
+      color: var(--accent);
+      font-weight: 700;
+    }
+
+    .hud.overheated #status-label {
+      color: var(--danger);
+      animation: pulseWarn 0.4s infinite alternate;
+    }
+
+    @keyframes pulseWarn {
+      from { opacity: 0.55; }
+      to { opacity: 1; }
+    }
+
+    .battery-bar-bg {
+      width: 100%;
+      height: 9px;
+      background: rgba(15, 23, 42, 0.9);
+      border-radius: 99px;
+      overflow: hidden;
+      border: 1px solid rgba(255, 255, 255, 0.08);
+    }
+
+    #battery-fill {
+      width: 100%;
+      height: 100%;
+      background: linear-gradient(90deg, #9333ea, #ec4899, #fbcfe8);
+      box-shadow: 0 0 12px var(--accent);
+      transition: width 0.05s linear;
+    }
+
+    .hud.overheated #battery-fill {
+      background: linear-gradient(90deg, #be123c, #f43f5e, #fb7185);
+      box-shadow: 0 0 14px var(--danger);
+    }
+
+    #fire-btn {
+      background: linear-gradient(135deg, #db2777, #9333ea);
+      color: #ffffff;
+      border: 1px solid rgba(249, 168, 212, 0.75);
+      padding: 12px 24px;
+      font-family: 'Orbitron', sans-serif;
+      font-size: 13px;
+      font-weight: 700;
+      letter-spacing: 1.2px;
+      text-transform: uppercase;
+      border-radius: 12px;
+      cursor: pointer;
+      white-space: nowrap;
+      box-shadow: 0 0 22px rgba(236, 72, 153, 0.45);
+      transition: transform 0.08s ease, box-shadow 0.15s ease, filter 0.15s ease;
+    }
+
+    #fire-btn:hover {
+      filter: brightness(1.12);
+    }
+
+    #fire-btn:active,
+    #fire-btn.firing {
+      transform: scale(0.95);
+      box-shadow: 0 0 34px rgba(244, 114, 182, 0.95);
+    }
+
+    .hint-footer {
+      position: fixed;
+      bottom: 4px;
+      left: 50%;
+      transform: translateX(-50%);
+      font-size: 11px;
+      color: rgba(148, 163, 184, 0.75);
+      letter-spacing: 0.4px;
+      z-index: 9;
+      white-space: nowrap;
+      pointer-events: none;
+    }
+
+    @media (max-width: 640px) {
+      .top-bar {
+        flex-direction: column;
+        align-items: stretch;
+        top: 12px;
+        left: 12px;
+        right: 12px;
+      }
+      .controls-pill {
+        justify-content: flex-start;
+      }
+      .hud {
+        bottom: 22px;
+        padding: 12px 14px;
+        gap: 12px;
+      }
+      .battery-box {
+        min-width: 125px;
+      }
+      #fire-btn {
+        padding: 11px 16px;
+        font-size: 11px;
+      }
+      .hint-footer {
+        display: none;
+      }
+    }
+  </style>
+
+  <!-- Three.js v0.169.0 ES Module Import Map -->
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://unpkg.com/three@0.169.0/build/three.module.js",
+        "three/addons/": "https://unpkg.com/three@0.169.0/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <!-- Top Armory Header & Mode Controls -->
+  <div class="top-bar">
+    <div class="weapon-badge">
+      <div class="weapon-title">
+        ZAP-O-MATIC <span class="tag">MK-IV</span>
+      </div>
+      <div class="weapon-sub">Predator Mandible Plasma Carbine • Armory Inspect</div>
+    </div>
+
+    <div class="controls-pill">
+      <button id="theme-btn" class="icon-btn" title="Switch Plasma Core Color">
+        <span class="color-dot" id="theme-dot" style="background:#f472b6; color:#f472b6;"></span>
+        <span id="theme-label">Cyber Rose</span>
+      </button>
+      <button id="spin-btn" class="icon-btn" title="Toggle Auto-Inspect Rotation">
+        <span>⟳</span>
+        <span>Auto-Inspect</span>
+      </button>
+      <button id="sfx-btn" class="icon-btn active" title="Toggle Procedural Plasma SFX">
+        <span id="sfx-icon">🔊</span>
+        <span>SFX</span>
+      </button>
+    </div>
+  </div>
+
+  <!-- 3D WebGL Canvas Mount -->
+  <div id="canvas-container"></div>
+
+  <!-- Bottom Weapon Firing HUD -->
+  <div class="hud" id="hud-panel">
+    <div class="battery-box">
+      <div class="battery-label">
+        <span id="status-label">PLASMA CELL</span>
+        <span id="battery-text">100%</span>
+      </div>
+      <div class="battery-bar-bg">
+        <div id="battery-fill"></div>
+      </div>
+    </div>
+    <button id="fire-btn">⚡ Test Fire</button>
+  </div>
+
+  <div class="hint-footer">Drag to Rotate • Scroll to Zoom • Hold TEST FIRE or SPACEBAR</div>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+    import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+    import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+    import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+    import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+    import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+
+    // =========================================================================
+    // 1. PROCEDURAL PBR TEXTURE GENERATORS (No external image URLs needed)
+    // =========================================================================
+    function createBrushedMetalTextures() {
+      const size = 512;
+      const colorCanvas = document.createElement('canvas');
+      const roughCanvas = document.createElement('canvas');
+      const bumpCanvas = document.createElement('canvas');
+      colorCanvas.width = roughCanvas.width = bumpCanvas.width = size;
+      colorCanvas.height = roughCanvas.height = bumpCanvas.height = size;
+
+      const cCtx = colorCanvas.getContext('2d');
+      const rCtx = roughCanvas.getContext('2d');
+      const bCtx = bumpCanvas.getContext('2d');
+
+      cCtx.fillStyle = '#aeb8c9';
+      cCtx.fillRect(0, 0, size, size);
+      rCtx.fillStyle = '#484848';
+      rCtx.fillRect(0, 0, size, size);
+      bCtx.fillStyle = '#808080';
+      bCtx.fillRect(0, 0, size, size);
+
+      // Fine horizontal brushed titanium streaks
+      for (let i = 0; i < 2400; i++) {
+        const y = Math.random() * size;
+        const x = Math.random() * size;
+        const len = 40 + Math.random() * 160;
+        const shade = 155 + Math.floor(Math.random() * 55);
+        cCtx.fillStyle = `rgba(${shade}, ${shade + 6}, ${shade + 16}, 0.22)`;
+        cCtx.fillRect(x, y, len, 1);
+
+        const rVal = 40 + Math.floor(Math.random() * 65);
+        rCtx.fillStyle = `rgba(${rVal}, ${rVal}, ${rVal}, 0.35)`;
+        rCtx.fillRect(x, y, len, 1);
+
+        const bVal = 110 + Math.floor(Math.random() * 40);
+        bCtx.fillStyle = `rgba(${bVal}, ${bVal}, ${bVal}, 0.3)`;
+        bCtx.fillRect(x, y, len, 1);
+      }
+
+      // Subtle machined panel seam lines
+      bCtx.strokeStyle = 'rgba(30, 30, 30, 0.55)';
+      bCtx.lineWidth = 2;
+      bCtx.strokeRect(18, 18, size - 36, size - 36);
+
+      const map = new THREE.CanvasTexture(colorCanvas);
+      const roughnessMap = new THREE.CanvasTexture(roughCanvas);
+      const bumpMap = new THREE.CanvasTexture(bumpCanvas);
+
+      [map, roughnessMap, bumpMap].forEach((t) => {
+        t.wrapS = t.wrapT = THREE.RepeatWrapping;
+        t.repeat.set(2, 2);
+      });
+      map.colorSpace = THREE.SRGBColorSpace;
+
+      return { map, roughnessMap, bumpMap };
+    }
+
+    function createCarbonHexTextures() {
+      const size = 256;
+      const colorCanvas = document.createElement('canvas');
+      const bumpCanvas = document.createElement('canvas');
+      colorCanvas.width = bumpCanvas.width = size;
+      colorCanvas.height = bumpCanvas.height = size;
+
+      const cCtx = colorCanvas.getContext('2d');
+      const bCtx = bumpCanvas.getContext('2d');
+
+      cCtx.fillStyle = '#141722';
+      cCtx.fillRect(0, 0, size, size);
+      bCtx.fillStyle = '#404040';
+      bCtx.fillRect(0, 0, size, size);
+
+      // Diagonal carbon weave tiles
+      const step = 16;
+      for (let y = 0; y < size; y += step) {
+        for (let x = 0; x < size; x += step) {
+          const alt = ((x / step) + (y / step)) % 2 === 0;
+          cCtx.fillStyle = alt ? '#1d2233' : '#10131d';
+          cCtx.fillRect(x + 1, y + 1, step - 2, step - 2);
+
+          bCtx.fillStyle = alt ? '#b8b8b8' : '#585858';
+          bCtx.fillRect(x + 1, y + 1, step - 2, step - 2);
+        }
+      }
+
+      const map = new THREE.CanvasTexture(colorCanvas);
+      const bumpMap = new THREE.CanvasTexture(bumpCanvas);
+      [map, bumpMap].forEach((t) => {
+        t.wrapS = t.wrapT = THREE.RepeatWrapping;
+        t.repeat.set(6, 6);
+      });
+      map.colorSpace = THREE.SRGBColorSpace;
+
+      return { map, bumpMap };
+    }
+
+    function createPlasmaCoreTexture() {
+      const size = 256;
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = size;
+      const ctx = canvas.getContext('2d');
+
+      const grad = ctx.createLinearGradient(0, 0, size, size);
+      grad.addColorStop(0, '#ffffff');
+      grad.addColorStop(0.5, '#f9a8d4');
+      grad.addColorStop(1, '#ffffff');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, size, size);
+
+      // Energy veins
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.85)';
+      ctx.lineWidth = 3;
+      for (let i = 0; i < 18; i++) {
+        ctx.beginPath();
+        let y = (i / 18) * size;
+        ctx.moveTo(0, y);
+        for (let x = 0; x <= size; x += 24) {
+          ctx.lineTo(x, y + Math.sin(x * 0.08 + i) * 14);
+        }
+        ctx.stroke();
+      }
+
+      const tex = new THREE.CanvasTexture(canvas);
+      tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+      return tex;
+    }
+
+    function createHoloReticleTexture() {
+      const size = 256;
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = size;
+      const ctx = canvas.getContext('2d');
+      const cx = size / 2;
+      const cy = size / 2;
+
+      ctx.strokeStyle = '#ffffff';
+      ctx.fillStyle = '#ffffff';
+      ctx.lineWidth = 5;
+
+      // Outer broken sci-fi ring
+      for (let i = 0; i < 4; i++) {
+        const start = i * (Math.PI / 2) + 0.24;
+        const end = (i + 1) * (Math.PI / 2) - 0.24;
+        ctx.beginPath();
+        ctx.arc(cx, cy, 86, start, end);
+        ctx.stroke();
+      }
+
+      // Inner chevron crosshair ticks
+      ctx.lineWidth = 4;
+      const ticks = [
+        [cx - 56, cy, cx - 22, cy],
+        [cx + 22, cy, cx + 56, cy],
+        [cx, cy - 56, cx, cy - 22],
+        [cx, cy + 22, cx, cy + 56]
+      ];
+      ticks.forEach(([x1, y1, x2, y2]) => {
+        ctx.beginPath();
+        ctx.moveTo(x1, y1);
+        ctx.lineTo(x2, y2);
+        ctx.stroke();
+      });
+
+      // Center glowing dot
+      ctx.beginPath();
+      ctx.arc(cx, cy, 8, 0, Math.PI * 2);
+      ctx.fill();
+
+      return new THREE.CanvasTexture(canvas);
+    }
+
+    // =========================================================================
+    // 2. SCENE, CAMERA, RENDERER & UNREAL BLOOM POST-PROCESSING
+    // =========================================================================
+    const container = document.getElementById('canvas-container');
+    const scene = new THREE.Scene();
+
+    const camera = new THREE.PerspectiveCamera(40, window.innerWidth / window.innerHeight, 0.1, 100);
+    camera.position.set(4.4, 1.55, 6.1);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.12;
+    container.appendChild(renderer.domElement);
+
+    // Studio HDR reflections for metallic titanium and glass
+    const pmremGenerator = new THREE.PMREMGenerator(renderer);
+    scene.environment = pmremGenerator.fromScene(new RoomEnvironment(), 0.04).texture;
+    scene.environmentIntensity = 0.85;
+
+    // Post-Processing Composer with UnrealBloom for genuine neon plasma glow
+    const composer = new EffectComposer(renderer);
+    composer.addPass(new RenderPass(scene, camera));
+
+    const bloomPass = new UnrealBloomPass(
+      new THREE.Vector2(window.innerWidth, window.innerHeight),
+      0.85,  // strength
+      0.42,  // radius
+      0.72   // threshold (only emissive plasma/arcs bloom!)
+    );
+    composer.addPass(bloomPass);
+    composer.addPass(new OutputPass());
+
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+    controls.dampingFactor = 0.06;
+    controls.minDistance = 2.8;
+    controls.maxDistance = 12;
+    controls.target.set(0.35, 0.15, 0);
+
+    // =========================================================================
+    // 3. STUDIO & DYNAMIC PLASMA LIGHTING
+    // =========================================================================
+    const ambientLight = new THREE.AmbientLight(0x94a3b8, 0.35);
+    scene.add(ambientLight);
+
+    const keyLight = new THREE.DirectionalLight(0xf8fafc, 2.0);
+    keyLight.position.set(6, 9, 7);
+    scene.add(keyLight);
+
+    // Primary neon pink rim light
+    const rimPrimary = new THREE.DirectionalLight(0xec4899, 2.3);
+    rimPrimary.position.set(-7, 4, -6);
+    scene.add(rimPrimary);
+
+    // Secondary violet counter-rim for pink-purple metallic sheen
+    const rimSecondary = new THREE.DirectionalLight(0x9333ea, 1.5);
+    rimSecondary.position.set(4, -4, -6);
+    scene.add(rimSecondary);
+
+    // Dynamic weapon-mounted point lights
+    const coilLight = new THREE.PointLight(0xec4899, 4.8, 7.0);
+    const muzzleFlashLight = new THREE.PointLight(0xd946ef, 0, 12);
+
+    // Subtle holographic floor turntable ring
+    const floorRingMat = new THREE.MeshBasicMaterial({
+      color: 0xec4899,
+      transparent: true,
+      opacity: 0.22,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+      depthWrite: false
+    });
+    const floorRing = new THREE.Mesh(new THREE.RingGeometry(2.35, 2.42, 72), floorRingMat);
+    floorRing.rotation.x = -Math.PI / 2;
+    floorRing.position.set(0.25, -1.55, 0);
+    scene.add(floorRing);
+
+    const floorInnerRing = new THREE.Mesh(
+      new THREE.RingGeometry(1.75, 1.78, 64),
+      floorRingMat.clone()
+    );
+    floorInnerRing.material.opacity = 0.12;
+    floorInnerRing.rotation.x = -Math.PI / 2;
+    floorInnerRing.position.set(0.25, -1.55, 0);
+    scene.add(floorInnerRing);
+
+    // =========================================================================
+    // 4. AAA PBR MATERIALS
+    // =========================================================================
+    const brushedTex = createBrushedMetalTextures();
+    const carbonTex = createCarbonHexTextures();
+    const plasmaCoreTex = createPlasmaCoreTexture();
+
+    const titaniumMat = new THREE.MeshStandardMaterial({
+      color: 0x9aa4b8,
+      map: brushedTex.map,
+      roughnessMap: brushedTex.roughnessMap,
+      bumpMap: brushedTex.bumpMap,
+      bumpScale: 0.016,
+      metalness: 0.94,
+      roughness: 0.24
+    });
+
+    const darkAlloyMat = new THREE.MeshStandardMaterial({
+      color: 0x202534,
+      roughnessMap: brushedTex.roughnessMap,
+      metalness: 0.86,
+      roughness: 0.36
+    });
+
+    const carbonMat = new THREE.MeshStandardMaterial({
+      color: 0x282e3f,
+      map: carbonTex.map,
+      bumpMap: carbonTex.bumpMap,
+      bumpScale: 0.025,
+      metalness: 0.45,
+      roughness: 0.48
+    });
+
+    const copperCoilMat = new THREE.MeshStandardMaterial({
+      color: 0xd98a5f,
+      metalness: 0.95,
+      roughness: 0.22
+    });
+
+    const armoredGlassMat = new THREE.MeshPhysicalMaterial({
+      color: 0xfce7f3,
+      metalness: 0.05,
+      roughness: 0.08,
+      transmission: 0.82,
+      thickness: 0.35,
+      ior: 1.48,
+      transparent: true,
+      opacity: 0.55
+    });
+
+    const plasmaCoreMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: plasmaCoreTex,
+      emissive: 0xd946ef,
+      emissiveIntensity: 3.4,
+      roughness: 0.12
+    });
+
+    const plasmaStripMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      emissive: 0xec4899,
+      emissiveIntensity: 3.0,
+      roughness: 0.1
+    });
+
+    const plasmaHaloMat = new THREE.MeshBasicMaterial({
+      color: 0xf9a8d4,
+      transparent: true,
+      opacity: 0.28,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false
+    });
+
+    // Helper: Hex Bolt detail
+    const boltGeo = new THREE.CylinderGeometry(0.026, 0.026, 0.025, 6);
+    function addBolt(parent, x, y, z, rotX = 0, rotZ = 0) {
+      const bolt = new THREE.Mesh(boltGeo, darkAlloyMat);
+      bolt.position.set(x, y, z);
+      bolt.rotation.set(rotX, 0, rotZ);
+      parent.add(bolt);
+    }
+
+    // =========================================================================
+    // 5. BUILD THE ZAP-O-MATIC MK-IV (CURVED, SHARP & PREDATORY JAWS)
+    // =========================================================================
+    const weaponRoot = new THREE.Group();
+    scene.add(weaponRoot);
+
+    const gun = new THREE.Group();
+    weaponRoot.add(gun);
+
+    coilLight.position.set(1.35, 0.25, 0);
+    muzzleFlashLight.position.set(2.95, 0.25, 0);
+    gun.add(coilLight, muzzleFlashLight);
+
+    // --- A. REAR RECEIVER, CARBON HOUSING & TAIL CAP ---
+    const rearBody = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.52, 1.42, 48), carbonMat);
+    rearBody.rotation.z = Math.PI / 2;
+    rearBody.position.set(-1.35, 0.22, 0);
+    gun.add(rearBody);
+
+    // Machined rear bulkhead collar
+    const rearRing = new THREE.Mesh(new THREE.TorusGeometry(0.46, 0.045, 20, 48), titaniumMat);
+    rearRing.rotation.y = Math.PI / 2;
+    rearRing.position.set(-1.95, 0.22, 0);
+    gun.add(rearRing);
+
+    const tailCap = new THREE.Mesh(
+      new THREE.SphereGeometry(0.42, 48, 32, 0, Math.PI * 2, 0, Math.PI / 2),
+      titaniumMat
+    );
+    tailCap.rotation.z = Math.PI / 2;
+    tailCap.position.set(-2.04, 0.22, 0);
+    gun.add(tailCap);
+
+    // Rear live charge gauge (5 segmented LED bars on the tail cap)
+    const rearChargeBars = [];
+    for (let i = 0; i < 5; i++) {
+      const barMat = new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        emissive: 0xec4899,
+        emissiveIntensity: 2.6,
+        roughness: 0.2
+      });
+      const bar = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.045, 0.18), barMat);
+      bar.position.set(-2.39, 0.08 + i * 0.072, 0);
+      bar.rotation.z = 0.25 - i * 0.12;
+      gun.add(bar);
+      rearChargeBars.push(barMat);
+    }
+
+    // Sculpted curved & sharp titanium armor cowling over the rear body
+    const topArmorShape = new THREE.Shape();
+    topArmorShape.moveTo(-2.18, 0.36);
+    topArmorShape.quadraticCurveTo(-2.02, 0.74, -1.55, 0.78);
+    topArmorShape.bezierCurveTo(-1.18, 0.80, -0.88, 0.84, -0.58, 0.68);
+    topArmorShape.quadraticCurveTo(-0.74, 0.56, -1.05, 0.52);
+    topArmorShape.quadraticCurveTo(-1.68, 0.44, -2.18, 0.36);
+    topArmorShape.closePath();
+
+    const topArmorGeo = new THREE.ExtrudeGeometry(topArmorShape, {
+      depth: 0.52,
+      bevelEnabled: true,
+      bevelThickness: 0.055,
+      bevelSize: 0.04,
+      bevelSegments: 5
+    });
+    topArmorGeo.translate(0, 0, -0.26);
+    const topArmor = new THREE.Mesh(topArmorGeo, titaniumMat);
+    gun.add(topArmor);
+
+    // Glowing side cooling vents on rear receiver
+    for (const side of [-1, 1]) {
+      for (let i = 0; i < 5; i++) {
+        const vent = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.15, 0.045), plasmaStripMat);
+        vent.position.set(-1.64 + i * 0.115, 0.18, side * 0.48);
+        vent.rotation.z = -0.28;
+        gun.add(vent);
+      }
+      addBolt(gun, -1.85, 0.52, side * 0.31, Math.PI / 2);
+      addBolt(gun, -0.95, 0.62, side * 0.31, Math.PI / 2);
+    }
+
+    // --- B. CURVED AERODYNAMIC HOLOGRAPHIC REFLEX SIGHT ---
+    const sightGroup = new THREE.Group();
+    sightGroup.position.set(-1.32, 0.84, 0);
+    gun.add(sightGroup);
+
+    const sightBaseShape = new THREE.Shape();
+    sightBaseShape.moveTo(-0.34, -0.02);
+    sightBaseShape.quadraticCurveTo(-0.24, 0.09, -0.05, 0.09);
+    sightBaseShape.lineTo(0.24, 0.09);
+    sightBaseShape.quadraticCurveTo(0.36, 0.04, 0.32, -0.02);
+    sightBaseShape.closePath();
+    const sightBaseGeo = new THREE.ExtrudeGeometry(sightBaseShape, {
+      depth: 0.26,
+      bevelEnabled: true,
+      bevelThickness: 0.02,
+      bevelSize: 0.02,
+      bevelSegments: 3
+    });
+    sightBaseGeo.translate(0, 0, -0.13);
+    sightGroup.add(new THREE.Mesh(sightBaseGeo, darkAlloyMat));
+
+    // Swept curved protective wings of the holo sight
+    const sightWingShape = new THREE.Shape();
+    sightWingShape.moveTo(-0.18, 0.04);
+    sightWingShape.quadraticCurveTo(-0.10, 0.32, 0.14, 0.35);
+    sightWingShape.lineTo(0.24, 0.28);
+    sightWingShape.quadraticCurveTo(0.06, 0.24, 0.08, 0.04);
+    sightWingShape.closePath();
+    const sightWingGeo = new THREE.ExtrudeGeometry(sightWingShape, {
+      depth: 0.035,
+      bevelEnabled: true,
+      bevelThickness: 0.012,
+      bevelSize: 0.012,
+      bevelSegments: 3
+    });
+
+    for (const side of [-1, 1]) {
+      const wing = new THREE.Mesh(sightWingGeo, titaniumMat);
+      wing.position.set(0, 0, side * 0.13 - (side === 1 ? 0 : 0.035));
+      sightGroup.add(wing);
+    }
+
+    // Curved arched top bridge
+    const sightArch = new THREE.Mesh(
+      new THREE.TorusGeometry(0.148, 0.026, 14, 32, Math.PI),
+      titaniumMat
+    );
+    sightArch.rotation.y = Math.PI / 2;
+    sightArch.position.set(0.08, 0.21, 0);
+    sightGroup.add(sightArch);
+
+    // Tinted glass lens + floating Holographic Reticle
+    const sightLens = new THREE.Mesh(new THREE.CircleGeometry(0.125, 32), armoredGlassMat);
+    sightLens.rotation.y = Math.PI / 2;
+    sightLens.position.set(0.08, 0.20, 0);
+    sightGroup.add(sightLens);
+
+    const holoReticleMat = new THREE.MeshBasicMaterial({
+      map: createHoloReticleTexture(),
+      color: 0xf472b6,
+      transparent: true,
+      opacity: 0.92,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+      depthWrite: false
+    });
+    const holoReticle = new THREE.Mesh(new THREE.PlaneGeometry(0.18, 0.18), holoReticleMat);
+    holoReticle.rotation.y = Math.PI / 2;
+    holoReticle.position.set(0.05, 0.20, 0);
+    sightGroup.add(holoReticle);
+
+    // --- C. CONTOURED TACTICAL PISTOL GRIP & ANIMATED TRIGGER ---
+    const gripGroup = new THREE.Group();
+    gripGroup.position.set(-1.54, -0.35, 0);
+    gripGroup.rotation.z = 0.28;
+    gun.add(gripGroup);
+
+    const gripShape = new THREE.Shape();
+    gripShape.moveTo(-0.20, 0.42);
+    gripShape.lineTo(0.22, 0.42);
+    gripShape.quadraticCurveTo(0.16, 0.0, 0.22, -0.52);
+    gripShape.lineTo(-0.18, -0.58);
+    gripShape.quadraticCurveTo(-0.26, -0.1, -0.20, 0.42);
+    gripShape.closePath();
+
+    const gripGeo = new THREE.ExtrudeGeometry(gripShape, {
+      depth: 0.28,
+      bevelEnabled: true,
+      bevelThickness: 0.045,
+      bevelSize: 0.035,
+      bevelSegments: 4
+    });
+    gripGeo.translate(0, 0, -0.14);
+    gripGroup.add(new THREE.Mesh(gripGeo, carbonMat));
+
+    // Metallic backstrap & flared pommel base
+    const gripPommel = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.11, 0.34), titaniumMat);
+    gripPommel.position.set(0.02, -0.57, 0);
+    gripGroup.add(gripPommel);
+
+    // Curved Trigger Guard
+    const guardCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(-1.26, -0.18, 0),
+      new THREE.Vector3(-0.98, -0.46, 0),
+      new THREE.Vector3(-0.74, -0.38, 0),
+      new THREE.Vector3(-0.72, -0.12, 0)
+    ]);
+    const triggerGuard = new THREE.Mesh(
+      new THREE.TubeGeometry(guardCurve, 24, 0.032, 12, false),
+      darkAlloyMat
+    );
+    gun.add(triggerGuard);
+
+    // Animated Trigger
+    const triggerPivot = new THREE.Group();
+    triggerPivot.position.set(-1.02, -0.15, 0);
+    gun.add(triggerPivot);
+
+    const triggerBlade = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.22, 0.07), copperCoilMat);
+    triggerBlade.position.set(0.04, -0.11, 0);
+    triggerBlade.rotation.z = 0.28;
+    triggerPivot.add(triggerBlade);
+
+    // --- D. ARMORED GLASS PLASMA CONTAINMENT CHAMBER (MIDDLE DRUM) ---
+    const capCore = new THREE.Mesh(new THREE.CylinderGeometry(0.44, 0.44, 0.78, 48), plasmaCoreMat);
+    capCore.rotation.z = Math.PI / 2;
+    capCore.position.set(-0.34, 0.25, 0);
+    gun.add(capCore);
+
+    // Translucent Armored Glass Cylinder
+    const glassCylinder = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.55, 0.76, 48), armoredGlassMat);
+    glassCylinder.rotation.z = Math.PI / 2;
+    glassCylinder.position.set(-0.34, 0.25, 0);
+    gun.add(glassCylinder);
+
+    // Copper Induction Coils & Structural Dark Alloy Cage
+    for (let i = 0; i < 4; i++) {
+      const ring = new THREE.Mesh(
+        new THREE.TorusGeometry(0.57, 0.032, 20, 64),
+        i % 2 === 0 ? darkAlloyMat : copperCoilMat
+      );
+      ring.rotation.y = Math.PI / 2;
+      ring.position.set(-0.62 + i * 0.185, 0.25, 0);
+      gun.add(ring);
+    }
+
+    for (let a = 0; a < 6; a++) {
+      const angle = (a / 6) * Math.PI * 2 + Math.PI / 6;
+      const bar = new THREE.Mesh(new THREE.BoxGeometry(0.84, 0.042, 0.042), darkAlloyMat);
+      bar.position.set(-0.34, 0.25 + Math.cos(angle) * 0.58, Math.sin(angle) * 0.58);
+      bar.rotation.x = angle;
+      gun.add(bar);
+    }
+
+    // --- E. FORE-COLLAR & CURVED RAZOR-SHARP SIDE STABILIZER FINS ---
+    const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.54, 0.61, 0.68, 48), titaniumMat);
+    collar.rotation.z = Math.PI / 2;
+    collar.position.set(0.32, 0.25, 0);
+    gun.add(collar);
+
+    const collarAccent = new THREE.Mesh(new THREE.TorusGeometry(0.575, 0.028, 16, 48), darkAlloyMat);
+    collarAccent.rotation.y = Math.PI / 2;
+    collarAccent.position.set(0.64, 0.25, 0);
+    gun.add(collarAccent);
+
+    // Curved Razor-Sharp Side Stabilizer Blade Fins (Flare outward when firing!)
+    const shieldShape = new THREE.Shape();
+    shieldShape.moveTo(-0.52, -0.18);
+    shieldShape.quadraticCurveTo(0.15, -0.28, 0.78, -0.16);
+    shieldShape.quadraticCurveTo(1.08, -0.02, 1.24, 0.14);
+    shieldShape.quadraticCurveTo(0.86, 0.24, 0.35, 0.22);
+    shieldShape.quadraticCurveTo(-0.20, 0.20, -0.52, -0.18);
+    shieldShape.closePath();
+
+    const shieldGeo = new THREE.ExtrudeGeometry(shieldShape, {
+      depth: 0.09,
+      bevelEnabled: true,
+      bevelThickness: 0.04,
+      bevelSize: 0.035,
+      bevelSegments: 5
+    });
+
+    const sideShieldGroups = [];
+    for (const side of [-1, 1]) {
+      const shieldPivot = new THREE.Group();
+      shieldPivot.position.set(-0.05, 0.04, side * 0.57);
+      gun.add(shieldPivot);
+      sideShieldGroups.push({ group: shieldPivot, side });
+
+      const plate = new THREE.Mesh(shieldGeo, titaniumMat);
+      plate.position.set(0.10, -0.02, side === 1 ? 0 : -0.09);
+      shieldPivot.add(plate);
+
+      // 3 glowing accent slots on each side fin
+      for (let s = 0; s < 3; s++) {
+        const slot = new THREE.Mesh(new THREE.BoxGeometry(0.065, 0.14, 0.035), plasmaStripMat);
+        slot.position.set(0.02 + s * 0.19, 0.0, side * 0.135);
+        slot.rotation.z = 0.42;
+        shieldPivot.add(slot);
+      }
+
+      addBolt(shieldPivot, -0.15, 0.06, side * 0.13, Math.PI / 2);
+      addBolt(shieldPivot, 0.65, 0.08, side * 0.13, Math.PI / 2);
+
+      // Swept braided alloy power conduit tube
+      const curve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(-0.78, 0.02, side * 0.54),
+        new THREE.Vector3(0.25, -0.12, side * 0.78),
+        new THREE.Vector3(0.95, -0.46, side * 0.42),
+        new THREE.Vector3(1.38, -0.46, side * 0.12)
+      ]);
+      const pipe = new THREE.Mesh(new THREE.TubeGeometry(curve, 36, 0.042, 16, false), darkAlloyMat);
+      gun.add(pipe);
+
+      // Copper coupling ring on the conduit
+      const cp = new THREE.Mesh(new THREE.CylinderGeometry(0.058, 0.058, 0.08, 16), copperCoilMat);
+      cp.position.set(0.25, -0.12, side * 0.78);
+      cp.rotation.z = Math.PI / 2;
+      gun.add(cp);
+    }
+
+    // --- F. CURVED PREDATORY MANDIBLE JAWS (HINGE WIDE OPEN WHEN FIRING!) ---
+    const jawShape = new THREE.Shape();
+    jawShape.moveTo(-0.18, 0.14);
+    jawShape.bezierCurveTo(0.65, 0.30, 1.65, 0.20, 2.52, -0.18);   // Sweeping curved outer spine to razor fang tip
+    jawShape.quadraticCurveTo(2.35, -0.30, 2.08, -0.32);           // Sharp hooked mandible tooth
+    jawShape.bezierCurveTo(1.45, -0.22, 0.65, -0.16, 0.05, -0.20); // Concave inner jaw curve
+    jawShape.quadraticCurveTo(-0.22, -0.05, -0.18, 0.14);
+    jawShape.closePath();
+
+    const jawGeo = new THREE.ExtrudeGeometry(jawShape, {
+      depth: 0.44,
+      bevelEnabled: true,
+      bevelThickness: 0.06,
+      bevelSize: 0.045,
+      bevelSegments: 5
+    });
+    jawGeo.translate(0, 0, -0.22);
+
+    // Inner curved plasma rail blade
+    const innerBladeShape = new THREE.Shape();
+    innerBladeShape.moveTo(0.15, -0.14);
+    innerBladeShape.quadraticCurveTo(1.25, -0.12, 2.25, -0.24);
+    innerBladeShape.lineTo(2.10, -0.29);
+    innerBladeShape.quadraticCurveTo(1.20, -0.20, 0.15, -0.21);
+    innerBladeShape.closePath();
+
+    const innerBladeGeo = new THREE.ExtrudeGeometry(innerBladeShape, {
+      depth: 0.10,
+      bevelEnabled: true,
+      bevelThickness: 0.015,
+      bevelSize: 0.015,
+      bevelSegments: 3
+    });
+    innerBladeGeo.translate(0, 0, -0.05);
+
+    const buildJawAssembly = (isTop) => {
+      const pivotGroup = new THREE.Group();
+      const mirrorGroup = new THREE.Group();
+      if (!isTop) mirrorGroup.scale.y = -0.92;
+      pivotGroup.add(mirrorGroup);
+
+      // Main curved titanium mandible blade
+      mirrorGroup.add(new THREE.Mesh(jawGeo, titaniumMat));
+
+      // Glowing plasma rail edge inside the jaw
+      mirrorGroup.add(new THREE.Mesh(innerBladeGeo, plasmaStripMat));
+
+      // Mechanical hinge cylinder & glowing pivot cap
+      const hingePin = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.62, 24), darkAlloyMat);
+      hingePin.rotation.x = Math.PI / 2;
+      mirrorGroup.add(hingePin);
+
+      const hingeCap = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 0.65, 16), plasmaStripMat);
+      hingeCap.rotation.x = Math.PI / 2;
+      mirrorGroup.add(hingeCap);
+
+      // Copper contact pads along jaw flanks
+      for (const side of [-1, 1]) {
+        const pad = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.055, 0.045), copperCoilMat);
+        pad.position.set(1.62, -0.04, side * 0.27);
+        pad.rotation.z = -0.24;
+        mirrorGroup.add(pad);
+      }
+
+      // Swept aerodynamic cooling vents on outer spine
+      for (let f = 0; f < 5; f++) {
+        const fin = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.075, 0.36), darkAlloyMat);
+        const fx = 0.38 + f * 0.25;
+        fin.position.set(fx, 0.21 - Math.pow(f - 1.5, 2) * 0.012, 0);
+        fin.rotation.z = -0.18;
+        mirrorGroup.add(fin);
+      }
+
+      return pivotGroup;
+    };
+
+    const topProngGroup = buildJawAssembly(true);
+    topProngGroup.position.set(0.42, 0.62, 0);
+    gun.add(topProngGroup);
+
+    const botProngGroup = buildJawAssembly(false);
+    botProngGroup.position.set(0.42, -0.12, 0);
+    gun.add(botProngGroup);
+
+    // --- G. CENTRAL TESLA COIL BARREL & 4 GLOWING PLASMA RINGS ---
+    const centralRod = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.20, 1.92, 36), darkAlloyMat);
+    centralRod.rotation.z = Math.PI / 2;
+    centralRod.position.set(1.48, 0.25, 0);
+    gun.add(centralRod);
+
+    const teslaRings = [];
+    for (let i = 0; i < 4; i++) {
+      const ringX = 0.86 + i * 0.43;
+      const ringMat = new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        emissive: 0xec4899,
+        emissiveIntensity: 3.2,
+        roughness: 0.1
+      });
+      const rCore = new THREE.Mesh(
+        new THREE.TorusGeometry(0.24 - i * 0.014, 0.052, 24, 48),
+        ringMat
+      );
+      rCore.rotation.y = Math.PI / 2;
+      rCore.position.set(ringX, 0.25, 0);
+
+      const rHalo = new THREE.Mesh(
+        new THREE.TorusGeometry(0.25 - i * 0.014, 0.125, 16, 32),
+        plasmaHaloMat
+      );
+      rHalo.rotation.y = Math.PI / 2;
+      rHalo.position.set(ringX, 0.25, 0);
+
+      // Copper coil spacer behind each plasma ring
+      const spacer = new THREE.Mesh(
+        new THREE.TorusGeometry(0.19 - i * 0.01, 0.025, 14, 32),
+        copperCoilMat
+      );
+      spacer.rotation.y = Math.PI / 2;
+      spacer.position.set(ringX - 0.11, 0.25, 0);
+
+      gun.add(rCore, rHalo, spacer);
+      teslaRings.push({ x: ringX, core: rCore, halo: rHalo, mat: ringMat });
+    }
+
+    // Emitter Plasma Core Orb & Muzzle Energy Halo
+    const emitterTip = new THREE.Mesh(new THREE.SphereGeometry(0.16, 32, 32), plasmaCoreMat);
+    emitterTip.position.set(2.44, 0.25, 0);
+    gun.add(emitterTip);
+
+    const muzzleGlowOrb = new THREE.Mesh(
+      new THREE.SphereGeometry(0.28, 24, 24),
+      new THREE.MeshBasicMaterial({
+        color: 0xec4899,
+        transparent: true,
+        opacity: 0.35,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false
+      })
+    );
+    muzzleGlowOrb.position.set(2.44, 0.25, 0);
+    gun.add(muzzleGlowOrb);
+
+    // Expanding Muzzle Shockwave Rings during firing
+    const shockRings = [];
+    for (let i = 0; i < 3; i++) {
+      const sMat = new THREE.MeshBasicMaterial({
+        color: 0xf9a8d4,
+        transparent: true,
+        opacity: 0,
+        blending: THREE.AdditiveBlending,
+        side: THREE.DoubleSide,
+        depthWrite: false
+      });
+      const sRing = new THREE.Mesh(new THREE.RingGeometry(0.16, 0.23, 32), sMat);
+      sRing.rotation.y = Math.PI / 2;
+      sRing.position.set(2.5, 0.25, 0);
+      gun.add(sRing);
+      shockRings.push({ mesh: sRing, mat: sMat, phase: i / 3 });
+    }
+
+    // =========================================================================
+    // 6. VOLUMETRIC 3D RIBBON LIGHTNING & ELECTRIC SPARK PARTICLES
+    // =========================================================================
+    const arcGroup = new THREE.Group();
+    gun.add(arcGroup);
+
+    const ribbonCoreMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.96,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+      depthWrite: false
+    });
+
+    const ribbonGlowMat = new THREE.MeshBasicMaterial({
+      color: 0xec4899,
+      transparent: true,
+      opacity: 0.65,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+      depthWrite: false
+    });
+
+    // Creates a 3D ribbon mesh (2 triangles per segment) so lightning has real thickness
+    function createLightningRibbon(segments, material) {
+      const vertexCount = (segments + 1) * 2;
+      const positions = new Float32Array(vertexCount * 3);
+      const indices = [];
+      for (let i = 0; i < segments; i++) {
+        const a = i * 2;
+        const b = a + 1;
+        const c = a + 2;
+        const d = a + 3;
+        indices.push(a, b, c, b, d, c);
+      }
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+      geo.setIndex(indices);
+      return new THREE.Mesh(geo, material);
+    }
+
+    const _p = new THREE.Vector3();
+    const _dir = new THREE.Vector3();
+    const _side = new THREE.Vector3();
+    const _up = new THREE.Vector3(0, 1, 0);
+
+    function updateLightningRibbon(mesh, start, end, jitter, width, segments) {
+      const pos = mesh.geometry.attributes.position.array;
+      _dir.subVectors(end, start).normalize();
+      _side.crossVectors(_dir, _up);
+      if (_side.lengthSq() < 0.001) _side.set(0, 0, 1);
+      _side.normalize();
+
+      for (let i = 0; i <= segments; i++) {
+        const t = i / segments;
+        const env = Math.sin(t * Math.PI);
+        _p.lerpVectors(start, end, t);
+        _p.x += (Math.random() - 0.5) * jitter * env;
+        _p.y += (Math.random() - 0.5) * jitter * env;
+        _p.z += (Math.random() - 0.5) * jitter * env;
+
+        const halfW = width * (0.35 + 0.65 * env);
+        const idx = i * 6;
+        pos[idx]     = _p.x + _side.x * halfW;
+        pos[idx + 1] = _p.y + _side.y * halfW;
+        pos[idx + 2] = _p.z + _side.z * halfW;
+
+        pos[idx + 3] = _p.x - _side.x * halfW;
+        pos[idx + 4] = _p.y - _side.y * halfW;
+        pos[idx + 5] = _p.z - _side.z * halfW;
+      }
+      mesh.geometry.attributes.position.needsUpdate = true;
+    }
+
+    // Internal prong-to-coil arcs (stretch dynamically with opening jaws)
+    const internalArcs = [];
+    for (let i = 0; i < 12; i++) {
+      const segs = 9;
+      const core = createLightningRibbon(segs, ribbonCoreMat);
+      const glow = createLightningRibbon(segs, ribbonGlowMat);
+      arcGroup.add(core, glow);
+      internalArcs.push({ core, glow, segs });
+    }
+
+    // Forward firing plasma discharge arcs
+    const fireArcs = [];
+    for (let i = 0; i < 7; i++) {
+      const segs = 16;
+      const core = createLightningRibbon(segs, ribbonCoreMat);
+      const glow = createLightningRibbon(segs, ribbonGlowMat);
+      core.visible = false;
+      glow.visible = false;
+      arcGroup.add(core, glow);
+      fireArcs.push({ core, glow, segs });
+    }
+
+    // Electric Spark Particles
+    const sparkCount = 90;
+    const sparkGeo = new THREE.BufferGeometry();
+    const sparkPositions = new Float32Array(sparkCount * 3);
+    const sparkVelocities = [];
+    const sparkLife = new Float32Array(sparkCount);
+
+    for (let i = 0; i < sparkCount; i++) {
+      sparkPositions[i * 3] = 2.4;
+      sparkPositions[i * 3 + 1] = 0.25;
+      sparkPositions[i * 3 + 2] = 0;
+      sparkVelocities.push(new THREE.Vector3());
+      sparkLife[i] = Math.random();
+    }
+    sparkGeo.setAttribute('position', new THREE.BufferAttribute(sparkPositions, 3));
+
+    const sparkMat = new THREE.PointsMaterial({
+      color: 0xf9a8d4,
+      size: 0.08,
+      transparent: true,
+      opacity: 0.9,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false
+    });
+    const sparkPoints = new THREE.Points(sparkGeo, sparkMat);
+    gun.add(sparkPoints);
+
+    // =========================================================================
+    // 7. PROCEDURAL SCI-FI WEB AUDIO ENGINE (No external audio files)
+    // =========================================================================
+    let audioCtx = null;
+    let fireGain = null;
+    let fireOsc1 = null;
+    let fireOsc2 = null;
+    let sfxEnabled = true;
+
+    function initAudio() {
+      if (audioCtx) return;
+      try {
+        const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+        audioCtx = new AudioContextClass();
+
+        fireGain = audioCtx.createGain();
+        fireGain.gain.value = 0.0001;
+
+        const filter = audioCtx.createBiquadFilter();
+        filter.type = 'bandpass';
+        filter.frequency.value = 620;
+        filter.Q.value = 2.2;
+
+        fireOsc1 = audioCtx.createOscillator();
+        fireOsc1.type = 'sawtooth';
+        fireOsc1.frequency.value = 115;
+
+        fireOsc2 = audioCtx.createOscillator();
+        fireOsc2.type = 'square';
+        fireOsc2.frequency.value = 232;
+
+        fireOsc1.connect(filter);
+        fireOsc2.connect(filter);
+        filter.connect(fireGain);
+        fireGain.connect(audioCtx.destination);
+
+        fireOsc1.start();
+        fireOsc2.start();
+      } catch (err) {
+        console.warn('Web Audio unavailable:', err);
+      }
+    }
+
+    function updateAudio(active) {
+      if (!audioCtx || !fireGain) return;
+      if (audioCtx.state === 'suspended' && active && sfxEnabled) {
+        audioCtx.resume();
+      }
+      const now = audioCtx.currentTime;
+      const targetVol = active && sfxEnabled ? 0.14 : 0.0001;
+      fireGain.gain.setTargetAtTime(targetVol, now, 0.03);
+      if (active && sfxEnabled) {
+        fireOsc1.frequency.setTargetAtTime(110 + Math.random() * 55, now, 0.02);
+        fireOsc2.frequency.setTargetAtTime(220 + Math.random() * 140, now, 0.02);
+      }
+    }
+
+    // =========================================================================
+    // 8. PLASMA THEME SWITCHER & HUD INTERACTIONS
+    // =========================================================================
+    const themes = [
+      {
+        name: 'Cyber Rose',
+        hex: '#f472b6',
+        emissive: 0xd946ef,
+        light: 0xec4899,
+        halo: 0xf9a8d4,
+        rim2: 0x9333ea,
+        btnGrad: 'linear-gradient(135deg, #db2777, #9333ea)',
+        barGrad: 'linear-gradient(90deg, #9333ea, #ec4899, #fbcfe8)'
+      },
+      {
+        name: 'Void Violet',
+        hex: '#c084fc',
+        emissive: 0x9333ea,
+        light: 0xa855f7,
+        halo: 0xe9d5ff,
+        rim2: 0xec4899,
+        btnGrad: 'linear-gradient(135deg, #7e22ce, #c026d3)',
+        barGrad: 'linear-gradient(90deg, #6d28d9, #a855f7, #f5d0fe)'
+      },
+      {
+        name: 'Arc Cyan',
+        hex: '#38bdf8',
+        emissive: 0x0ea5e9,
+        light: 0x38bdf8,
+        halo: 0x7dd3fc,
+        rim2: 0x6366f1,
+        btnGrad: 'linear-gradient(135deg, #0284c7, #2563eb)',
+        barGrad: 'linear-gradient(90deg, #0284c7, #38bdf8, #a5f3fc)'
+      },
+      {
+        name: 'Overdrive',
+        hex: '#fb7185',
+        emissive: 0xe11d48,
+        light: 0xf43f5e,
+        halo: 0xfda4af,
+        rim2: 0xf59e0b,
+        btnGrad: 'linear-gradient(135deg, #be123c, #ea580c)',
+        barGrad: 'linear-gradient(90deg, #be123c, #f43f5e, #fecdd3)'
+      }
+    ];
+    let currentThemeIdx = 0;
+
+    function applyTheme(idx) {
+      const t = themes[idx];
+      document.documentElement.style.setProperty('--accent', t.hex);
+      document.documentElement.style.setProperty('--accent-glow', `${t.hex}99`);
+      document.getElementById('theme-dot').style.background = t.hex;
+      document.getElementById('theme-dot').style.color = t.hex;
+      document.getElementById('theme-label').textContent = t.name;
+      document.getElementById('fire-btn').style.background = t.btnGrad;
+      document.getElementById('battery-fill').style.background = t.barGrad;
+
+      plasmaCoreMat.emissive.setHex(t.emissive);
+      plasmaStripMat.emissive.setHex(t.light);
+      plasmaHaloMat.color.setHex(t.halo);
+      ribbonGlowMat.color.setHex(t.light);
+      sparkMat.color.setHex(t.halo);
+      coilLight.color.setHex(t.light);
+      muzzleFlashLight.color.setHex(t.emissive);
+      muzzleGlowOrb.material.color.setHex(t.light);
+      holoReticleMat.color.setHex(t.light);
+      rimPrimary.color.setHex(t.light);
+      rimSecondary.color.setHex(t.rim2);
+      floorRingMat.color.setHex(t.light);
+      floorInnerRing.material.color.setHex(t.light);
+
+      teslaRings.forEach((r) => r.mat.emissive.setHex(t.light));
+      shockRings.forEach((s) => s.mat.color.setHex(t.halo));
+      rearChargeBars.forEach((m) => m.emissive.setHex(t.light));
+    }
+
+    applyTheme(0);
+
+    // State variables
+    let isFiring = false;
+    let battery = 100;
+    let overheated = false;
+    let autoInspect = false;
+    let jawOpen = 0; // 0 = closed predatory stance, 1 = jaws wide open firing
+
+    const hudPanel = document.getElementById('hud-panel');
+    const fireBtn = document.getElementById('fire-btn');
+    const batteryFill = document.getElementById('battery-fill');
+    const batteryText = document.getElementById('battery-text');
+    const statusLabel = document.getElementById('status-label');
+    const themeBtn = document.getElementById('theme-btn');
+    const spinBtn = document.getElementById('spin-btn');
+    const sfxBtn = document.getElementById('sfx-btn');
+    const sfxIcon = document.getElementById('sfx-icon');
+
+    const startFire = () => {
+      initAudio();
+      if (!overheated) isFiring = true;
+    };
+    const stopFire = () => {
+      isFiring = false;
+    };
+
+    fireBtn.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      startFire();
+    });
+    window.addEventListener('pointerup', stopFire);
+    window.addEventListener('pointercancel', stopFire);
+    window.addEventListener('keydown', (e) => {
+      if (e.code === 'Space' && !e.repeat) {
+        e.preventDefault();
+        startFire();
+      }
+    });
+    window.addEventListener('keyup', (e) => {
+      if (e.code === 'Space') stopFire();
+    });
+
+    themeBtn.addEventListener('click', () => {
+      currentThemeIdx = (currentThemeIdx + 1) % themes.length;
+      applyTheme(currentThemeIdx);
+    });
+
+    spinBtn.addEventListener('click', () => {
+      autoInspect = !autoInspect;
+      spinBtn.classList.toggle('active', autoInspect);
+    });
+
+    sfxBtn.addEventListener('click', () => {
+      sfxEnabled = !sfxEnabled;
+      sfxBtn.classList.toggle('active', sfxEnabled);
+      sfxIcon.textContent = sfxEnabled ? '🔊' : '🔇';
+    });
+
+    // =========================================================================
+    // 9. MAIN ANIMATION LOOP
+    // =========================================================================
+    const clock = new THREE.Clock();
+
+    function animate() {
+      requestAnimationFrame(animate);
+      const dt = Math.min(clock.getDelta(), 0.05);
+      const time = clock.getElapsedTime();
+
+      // 1. Battery Drain, Overheat & Recharge Logic
+      if (isFiring && !overheated) {
+        battery = Math.max(0, battery - dt * 30);
+        if (battery <= 0) {
+          overheated = true;
+          isFiring = false;
+        }
+      } else {
+        battery = Math.min(100, battery + dt * 22);
+        if (overheated && battery >= 28) overheated = false;
+      }
+
+      fireBtn.classList.toggle('firing', isFiring);
+      hudPanel.classList.toggle('overheated', overheated);
+      batteryFill.style.width = `${battery}%`;
+      batteryText.textContent = `${Math.round(battery)}%`;
+      statusLabel.textContent = overheated ? 'OVERHEATED' : (isFiring ? 'DISCHARGING' : 'PLASMA CELL');
+
+      // Update rear weapon LED charge bars
+      const litBars = Math.ceil((battery / 100) * rearChargeBars.length);
+      rearChargeBars.forEach((mat, idx) => {
+        mat.emissiveIntensity = idx < litBars ? (overheated ? 0.4 : 2.8) : 0.08;
+      });
+
+      updateAudio(isFiring);
+
+      // 2. Floating Idle Motion, Auto-Inspect Spin & Mechanical Jaw Transformation
+      weaponRoot.position.y = Math.sin(time * 2.1) * 0.055;
+      if (autoInspect) {
+        weaponRoot.rotation.y += dt * 0.45;
+      }
+
+      // Smooth trigger pull
+      triggerPivot.rotation.z = THREE.MathUtils.lerp(triggerPivot.rotation.z, isFiring ? -0.36 : 0, 0.25);
+
+      // Smooth Predatory Jaw-Opening Animation
+      jawOpen = THREE.MathUtils.lerp(jawOpen, isFiring ? 1.0 : 0.0, isFiring ? 0.22 : 0.10);
+      const jawJitter = isFiring ? (Math.random() - 0.5) * 0.032 : 0;
+
+      // Hinge top mandible UP and bottom mandible DOWN
+      topProngGroup.rotation.z = jawOpen * 0.28 + jawJitter;
+      botProngGroup.rotation.z = -jawOpen * 0.28 - jawJitter;
+      topProngGroup.position.y = 0.62 + jawOpen * 0.09;
+      botProngGroup.position.y = -0.12 - jawOpen * 0.09;
+      topProngGroup.position.x = 0.42 + jawOpen * 0.06;
+      botProngGroup.position.x = 0.42 + jawOpen * 0.06;
+
+      // Flare the curved side stabilizer fins outward when firing
+      sideShieldGroups.forEach(({ group, side }) => {
+        group.rotation.y = -side * jawOpen * 0.22;
+        group.position.z = side * (0.57 + jawOpen * 0.06);
+      });
+
+      // Weapon recoil kick
+      if (isFiring) {
+        gun.position.x = -0.14 + (Math.random() - 0.5) * 0.045;
+        gun.position.y = (Math.random() - 0.5) * 0.03;
+        gun.rotation.z = 0.032 + (Math.random() - 0.5) * 0.015;
+      } else {
+        gun.position.x = THREE.MathUtils.lerp(gun.position.x, 0, 0.14);
+        gun.position.y = THREE.MathUtils.lerp(gun.position.y, 0, 0.14);
+        gun.rotation.z = THREE.MathUtils.lerp(gun.rotation.z, 0, 0.14);
+      }
+
+      // 3. Scroll Plasma Texture & Pulse Lights/Bloom
+      plasmaCoreTex.offset.x -= dt * (isFiring ? 2.4 : 0.55);
+      plasmaCoreTex.offset.y += dt * 0.18;
+
+      const chargeRatio = Math.max(0.2, battery / 100);
+      const pulse = isFiring ? 5.2 + Math.random() * 2.5 : 2.6 + Math.sin(time * 5.5) * 0.45;
+      plasmaCoreMat.emissiveIntensity = pulse * chargeRatio;
+      plasmaStripMat.emissiveIntensity = (isFiring ? 4.4 : 2.4) * chargeRatio;
+      coilLight.intensity = isFiring ? 9.5 + Math.random() * 5.0 : 4.2 + Math.sin(time * 10) * 0.9;
+      muzzleFlashLight.intensity = isFiring ? 15 + Math.random() * 10 : 0;
+
+      const orbScale = isFiring ? 1.35 + Math.random() * 0.55 : 0.85 + Math.sin(time * 7) * 0.1;
+      muzzleGlowOrb.scale.setScalar(orbScale);
+
+      // 4. Muzzle Shockwave Rings
+      shockRings.forEach((s) => {
+        if (isFiring) {
+          s.phase = (s.phase + dt * 3.8) % 1;
+          s.mesh.position.x = 2.45 + s.phase * 1.65;
+          const sc = 0.5 + s.phase * 2.6;
+          s.mesh.scale.setScalar(sc);
+          s.mat.opacity = (1 - s.phase) * 0.8;
+        } else {
+          s.mat.opacity = THREE.MathUtils.lerp(s.mat.opacity, 0, 0.25);
+        }
+      });
+
+      // 5. Update Volumetric Internal Prong Arcs (stretch dynamically with opening jaws)
+      for (let i = 0; i < internalArcs.length; i++) {
+        const arc = internalArcs[i];
+        const ring = teslaRings[i % teslaRings.length];
+        const angle = Math.random() * Math.PI * 2;
+        const start = new THREE.Vector3(
+          ring.x + (Math.random() - 0.5) * 0.14,
+          0.25 + Math.cos(angle) * 0.22,
+          Math.sin(angle) * 0.22
+        );
+
+        const toTop = i % 2 === 0;
+        const targetX = THREE.MathUtils.clamp(ring.x + (Math.random() - 0.25) * 0.65, 0.7, 2.75);
+        const jawSpreadOffset = jawOpen * ((targetX - 0.42) * 0.28);
+        const end = new THREE.Vector3(
+          targetX,
+          toTop
+            ? 0.56 - (targetX - 0.8) * 0.08 + jawSpreadOffset
+            : -0.06 + (targetX - 0.8) * 0.06 - jawSpreadOffset,
+          (Math.random() - 0.5) * 0.36
+        );
+
+        const jitter = isFiring ? 0.34 : 0.18;
+        updateLightningRibbon(arc.core, start, end, jitter, isFiring ? 0.017 : 0.010, arc.segs);
+        updateLightningRibbon(arc.glow, start, end, jitter * 1.25, isFiring ? 0.044 : 0.026, arc.segs);
+      }
+
+      // 6. Update Forward Firing Plasma Bolts
+      for (let i = 0; i < fireArcs.length; i++) {
+        const fArc = fireArcs[i];
+        fArc.core.visible = isFiring;
+        fArc.glow.visible = isFiring;
+
+        if (isFiring) {
+          const start = new THREE.Vector3(2.44, 0.25, 0);
+          const spreadY = (Math.random() - 0.5) * 1.9;
+          const spreadZ = (Math.random() - 0.5) * 1.9;
+          const len = 3.2 + Math.random() * 2.2;
+          const end = new THREE.Vector3(2.44 + len, 0.25 + spreadY, spreadZ);
+
+          updateLightningRibbon(fArc.core, start, end, 0.62, 0.028, fArc.segs);
+          updateLightningRibbon(fArc.glow, start, end, 0.78, 0.075, fArc.segs);
+        }
+      }
+
+      // 7. Update Electric Spark Particles
+      const sPos = sparkGeo.attributes.position.array;
+      for (let i = 0; i < sparkCount; i++) {
+        sparkLife[i] -= dt * (isFiring ? 2.6 : 1.1);
+        if (sparkLife[i] <= 0) {
+          sparkLife[i] = 0.5 + Math.random() * 0.7;
+          const spawnX = isFiring ? 2.4 : 0.85 + Math.random() * 1.6;
+          sPos[i * 3] = spawnX;
+          sPos[i * 3 + 1] = 0.25 + (Math.random() - 0.5) * 0.35;
+          sPos[i * 3 + 2] = (Math.random() - 0.5) * 0.35;
+
+          const speed = isFiring ? 5.5 + Math.random() * 5.0 : 0.9 + Math.random() * 1.4;
+          sparkVelocities[i].set(
+            (isFiring ? 0.85 : (Math.random() - 0.3)) * speed,
+            (Math.random() - 0.5) * speed * 0.7,
+            (Math.random() - 0.5) * speed * 0.7
+          );
+        } else {
+          sPos[i * 3] += sparkVelocities[i].x * dt;
+          sPos[i * 3 + 1] += sparkVelocities[i].y * dt;
+          sPos[i * 3 + 2] += sparkVelocities[i].z * dt;
+        }
+      }
+      sparkGeo.attributes.position.needsUpdate = true;
+
+      controls.update();
+      composer.render();
+    }
+
+    // Start animation safely after window load
+    window.onload = () => {
+      animate();
+    };
+    // Fallback if window already loaded in iframe preview
+    if (document.readyState === 'complete') {
+      animate();
+    }
+
+    // Responsive Window Resize Handler
+    window.addEventListener('resize', () => {
+      const w = window.innerWidth;
+      const h = window.innerHeight;
+      camera.aspect = w / h;
+      camera.updateProjectionMatrix();
+      renderer.setSize(w, h);
+      composer.setSize(w, h);
+    });
+  </script>
+</body>
+</html>

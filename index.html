@@ -1004,6 +1004,7 @@
     import * as THREE from 'three';
     import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
     import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+    import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
     import { PointerLockControls } from 'three/addons/controls/PointerLockControls.js';
     import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
     import { buildHighQualityWorld, getTerrainHeight } from './worldMap.js';
@@ -1558,7 +1559,7 @@
     });
 
     renderer.setSize(window.innerWidth, window.innerHeight);
-    renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 1.2));
+    renderer.setPixelRatio(1);
     renderer.shadowMap.enabled = !isSoftwareGl;
     renderer.shadowMap.type = THREE.PCFShadowMap;
     renderer.shadowMap.autoUpdate = false;
@@ -1574,7 +1575,7 @@
     const EYE_CROUCH = 1.06;
     const EYE_SLIDE = 0.86;
     const SLIDE_DURATION = 1.85;
-    const camera = new THREE.PerspectiveCamera(68, window.innerWidth / window.innerHeight, 0.06, 320);
+    const camera = new THREE.PerspectiveCamera(68, window.innerWidth / window.innerHeight, 0.06, 240);
     camera.rotation.order = 'YXZ';
     camera.position.set(0, EYE_HEIGHT, 0);
 
@@ -2387,9 +2388,9 @@
       const { baseModels, idleClip, fallClip, biteClip, tripClip } = cachedModels;
 
       const preferredZones = [
-        [-35, 2], [-44, 1], [-22, -8], // Workshop & yard
-        [34, -2], [41, 4], [20, 0],    // Temple terrace & approach
-        [15, -30], [-14, 34], [28, 32], [-18, -34] // Forest & outskirts
+        [-35, 2], [-44, 1], [-32, -16], // Workshop & Undead House outpost
+        [34, -2], [41, 4], [20, 0],     // Temple terrace & Buddha plaza
+        [0, -33], [-16, 31], [24, 30], [-18, -32] // North Ruin Arena, Crash Clearing & Forest
       ];
 
       const zombieShadowTex = createSoftSpriteTexture('rgba(8,10,12,0.55)', 'rgba(8,10,12,0.0)');
@@ -2473,7 +2474,8 @@
           speed: 3.3 + Math.random() * 1.0,
           rootScale,
           tripRootActive: false,
-          prevTripTime: 0
+          prevTripTime: 0,
+          animAccum: (i % 3) * 0.018
         };
 
         // Recover and resume chase once Soccer Trip finishes
@@ -2545,16 +2547,21 @@
       }
     });
 
-    // Load 3 Blender-exported GLB zombie models + 4 animation files with live progress tracking
+    // Load GLB zombie models + animations + Draco-compressed world library props with live progress tracking
     const fbxLoader = new FBXLoader();
     const gltfLoader = new GLTFLoader();
-    const loadTasks = new Array(8).fill(0);
+    const dracoLoader = new DRACOLoader();
+    dracoLoader.setDecoderPath('https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/libs/draco/gltf/');
+    dracoLoader.preload();
+    gltfLoader.setDRACOLoader(dracoLoader);
+
+    const loadTasks = new Array(12).fill(0);
     function updateAssetLoadBar(label) {
       const sum = loadTasks.reduce((a, b) => a + b, 0);
-      const pct = 8 + (sum / loadTasks.length) * 80; // 8% -> 88% across background downloads
+      const pct = 8 + (sum / loadTasks.length) * 82; // 8% -> 90% across background downloads
       setLoadProgress(pct, label);
     }
-    setLoadProgress(8, 'LOADING 3D ASSETS...');
+    setLoadProgress(8, 'LOADING 3D WORLD...');
 
     const loadFBX = (url) => new Promise((resolve, reject) => fbxLoader.load(url, resolve, undefined, reject));
     const loadGLB = (url, taskIdx) => new Promise((resolve, reject) => {
@@ -2581,6 +2588,11 @@
       loadTasks[7] = 1;
       updateAssetLoadBar('LOADING 3D ASSETS...');
       return res;
+    });
+
+    const trackedWorldPromise = world.loadLibraryAssets(gltfLoader, (frac) => {
+      for (let i = 8; i < 12; i++) loadTasks[i] = frac;
+      updateAssetLoadBar('BUILDING 3D WORLD...');
     });
 
     function normalizeBoneNames(object) {
@@ -2623,7 +2635,8 @@
       loadGLB('./fall.glb', 4),
       loadGLB('./bite.glb', 5),
       loadGLB('./trip.glb', 6),
-      trackedAudioPromise
+      trackedAudioPromise,
+      trackedWorldPromise
     ])
       .then(([z1Gltf, doozyGltf, parasiteGltf, idleGltf, fallGltf, biteGltf, tripGltf]) => {
         setLoadProgress(92, 'PREPARING ARSENAL & WORLD...');
@@ -2670,6 +2683,7 @@
         equipWeapon(armoryState.equipped);
         spawnZombies();
         updateHUD();
+        dracoLoader.dispose();
 
         setLoadProgress(97, 'COMPILING SHADERS...');
         // Pre-compile all WebGL shaders & upload GPU textures during loading screen (zero first-frame stutter)
@@ -2951,6 +2965,9 @@
     const targetQuat = new THREE.Quaternion();
     let elapsedTime = 0;
     let radarTimer = 0;
+    let avgFrameMs = 16.7;
+    let currentRenderScale = 1.0;
+    let drsCooldown = 1.5;
 
     function animate() {
       const delta = Math.min(clock.getDelta(), 0.1);
@@ -2958,6 +2975,22 @@
       if (contextLost) {
         window.setTimeout(animate, 100);
         return;
+      }
+
+      // Dynamic Resolution Scaling (DRS) with hysteresis when FPS dips below ~42 on heavy scenes
+      if (!storeOpen && !isSoftwareGl && controls.isLocked && delta > 0.002) {
+        avgFrameMs = avgFrameMs * 0.94 + delta * 1000 * 0.06;
+        if (drsCooldown > 0) {
+          drsCooldown -= delta;
+        } else if (avgFrameMs > 23.5 && currentRenderScale > 0.8) {
+          currentRenderScale = 0.8;
+          renderer.setPixelRatio(0.8);
+          drsCooldown = 2.0;
+        } else if (avgFrameMs < 15.5 && currentRenderScale < 1.0) {
+          currentRenderScale = 1.0;
+          renderer.setPixelRatio(1.0);
+          drsCooldown = 2.5;
+        }
       }
 
       if (storeOpen) {
@@ -3230,10 +3263,25 @@
         }
       }
 
-      // Update Zombies AI
+      // Update Zombies AI + Distance-Throttled Skeletal Skinning
       const playerPos = controls.object.position;
       for (const z of zombies) {
-        z.mixer.update(delta);
+        toPlayer.subVectors(playerPos, z.container.position);
+        toPlayer.y = 0;
+        const distSq = toPlayer.lengthSq();
+
+        if (z.state === 'DEAD' && !z.actions.fall.isRunning()) {
+          // Static corpse — 0 skeletal bone math needed
+        } else if (distSq < 484 || z.state === 'ATTACK' || z.state === 'TRIPPED' || z.state === 'DEAD') {
+          z.mixer.update(delta);
+        } else {
+          z.animAccum += delta;
+          const interval = distSq > 2025 ? 0.08 : 0.05;
+          if (z.animAccum >= interval) {
+            z.mixer.update(z.animAccum);
+            z.animAccum = 0;
+          }
+        }
 
         if (z.tripRootActive && cachedModels.tripRootTrack) {
           const currTime = z.state === 'TRIPPED' ? z.actions.trip.time : cachedModels.tripClip.duration;
@@ -3261,9 +3309,7 @@
         // Do not move or attack while DEAD or TRIPPED
         if (z.state === 'DEAD' || z.state === 'TRIPPED') continue;
 
-        toPlayer.subVectors(playerPos, z.container.position);
-        toPlayer.y = 0;
-        const dist = toPlayer.length();
+        const dist = Math.sqrt(distSq);
 
         if (z.state === 'IDLE' && dist <= 18) {
           z.state = 'CHASE';
